@@ -24,6 +24,7 @@ export type CivicMapProps = {
   mapRef: React.RefObject<any>;
   trackingMode?: TrackingMode;
   accuracy?: number | null;
+  children?: React.ReactNode;
 };
 
 export type UserMarkerProps = {
@@ -53,6 +54,8 @@ export type MapControlsProps = {
   onRecenter: () => void;
   isRecenterDisabled: boolean;
   onOpenSettings?: () => void;
+  isGeofenceVisible?: boolean;
+  onToggleGeofence?: () => void;
 };
 
 export type LocationStatusBannerProps = {

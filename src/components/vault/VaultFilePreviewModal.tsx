@@ -26,6 +26,7 @@ import {
   safeShareDocumentOrMediaAsync,
 } from "../../utils/reportMedia";
 import { CivicImage } from "../common/CivicImage";
+import { PhotoWatermarkOverlay } from "../common/PhotoWatermarkOverlay";
 
 export const VaultFilePreviewModal = memo(function VaultFilePreviewModal({
   file,
@@ -175,11 +176,11 @@ export const VaultFilePreviewModal = memo(function VaultFilePreviewModal({
                   label={file.displayName}
                   accessibilityLabel={`Foto bukti ${file.displayName}`}
                 />
-                <View style={styles.photoVerifiedBadge}>
-                  <Text style={styles.photoVerifiedText}>
-                    🔒 Terverifikasi di Scoped Storage • {formattedSize}
-                  </Text>
-                </View>
+                <PhotoWatermarkOverlay
+                  coordinate={{ latitude: -7.9826, longitude: 112.6308 }}
+                  timestamp={file.createdAt}
+                  locationName="Kota Malang, Jawa Timur"
+                />
               </View>
             ) : (
               /* Visual Section: Interactive In-App Document & PDF Reader */

@@ -4,4 +4,7 @@ export * from "./ReportMarker";
 export * from "./SelectedReportCard";
 export * from "./MapControls";
 export * from "./LocationStatusBanner";
+export * from "./GeofenceOverlay";
+export * from "./GeofenceAlertBanner";
+export * from "./GeofenceZoneModal";
 

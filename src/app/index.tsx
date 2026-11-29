@@ -16,7 +16,6 @@ import { StyleSheet, View, Text, TouchableOpacity, Alert, Linking } from "react-
 import MapView from "react-native-maps";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
 
 import { TrackingMode } from "../types/location";
 import { CivicReport, Report } from "../types/report";
@@ -31,15 +30,19 @@ import {
   MapControls,
   LocationStatusBanner,
   SelectedReportCard,
+  GeofenceOverlay,
+  GeofenceAlertBanner,
+  GeofenceZoneModal,
 } from "../components/map";
 import { ReportCreateModal } from "../components/reports";
 import { reportSearchService } from "../services/reports/reportSearchService";
 import { reportRepository } from "../services/reports/reportRepository";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { FloatingNavBar } from "../components/common";
+import { useGeofencing } from "../hooks/useGeofencing";
+import { DisasterHazardZone } from "../types/geofence";
 
 export default function MapScreen() {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const mapRef = useRef<MapView>(null);
   const { centeredContainerStyle } = useResponsiveLayout();
@@ -71,6 +74,9 @@ export default function MapScreen() {
   // State untuk Modal Buat Laporan Langsung dari Peta
   const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(false);
 
+  // State untuk Modal Detail Zona Rawan Bencana (Geofencing)
+  const [selectedHazardZone, setSelectedHazardZone] = useState<DisasterHazardZone | null>(null);
+
   const handleCreateReport = useCallback(
     async (newReport: Omit<Report, "id" | "createdAt" | "updatedAt">) => {
       const res = await reportRepository.createReport(newReport);
@@ -93,6 +99,17 @@ export default function MapScreen() {
   } = useLocationTracking({
     enabled: true,
     mode: trackingMode,
+  });
+
+  // Hook Geofencing: Memantau radius zona rawan bencana di Malang Raya (SDG 11)
+  const {
+    zones: disasterZones,
+    currentWarningZone,
+    isLayerVisible: isGeofenceLayerVisible,
+    toggleLayerVisibility: toggleGeofenceLayer,
+    dismissZoneAlert: dismissGeofenceAlert,
+  } = useGeofencing({
+    userLocation,
   });
 
   const hasAutoCenteredRef = useRef<boolean>(false);
@@ -195,6 +212,20 @@ export default function MapScreen() {
         selectedReportId={selectedReport?.id ?? null}
         onSelectReport={handleSelectReport}
         onMapPress={handleMapPress}
+      >
+        {/* Layer Lingkaran Geofencing Area Rawan Bencana (SDG 11) */}
+        <GeofenceOverlay
+          zones={disasterZones}
+          visible={isGeofenceLayerVisible}
+          onSelectZone={(zone) => setSelectedHazardZone(zone)}
+        />
+      </CivicMap>
+
+      {/* Geofence Breach Alert Banner (Muncul otomatis jika pengguna masuk area rawan) */}
+      <GeofenceAlertBanner
+        zone={currentWarningZone}
+        onViewDetails={(zone) => setSelectedHazardZone(zone)}
+        onDismiss={dismissGeofenceAlert}
       />
 
       {/* 2. Top Floating Kontrol Peta (Tanpa Tombol Redundan) */}
@@ -202,13 +233,15 @@ export default function MapScreen() {
         style={[styles.topOverlayContainer, { paddingTop: topInsetPadding }, centeredContainerStyle]}
         pointerEvents="box-none"
       >
-        {/* Unified Map Controls: Segmented Interval, Lokasi Saya & Pengaturan */}
+        {/* Unified Map Controls: Segmented Interval, Lokasi Saya, Toggle Geofence & Pengaturan */}
         <MapControls
           mode={trackingMode}
           onModeChange={setTrackingMode}
           onRecenter={handleRecenter}
           isRecenterDisabled={!userLocation && locationStatus === "loading"}
           onOpenSettings={handleOpenSettings}
+          isGeofenceVisible={isGeofenceLayerVisible}
+          onToggleGeofence={toggleGeofenceLayer}
         />
 
         {/* Status Sensor Lokasi */}
@@ -254,7 +287,25 @@ export default function MapScreen() {
         defaultCoordinate={userLocation || undefined}
       />
 
-      {/* 6. Floating Bottom Navigation Bar (Selalu Tampil Menemani Peta) */}
+      {/* 6. Modal Detail Zona Bahaya Geofencing (SDG 11) */}
+      <GeofenceZoneModal
+        zone={selectedHazardZone}
+        visible={!!selectedHazardZone}
+        onClose={() => setSelectedHazardZone(null)}
+        onFocusZone={(zone) => {
+          mapRef.current?.animateToRegion(
+            {
+              latitude: zone.center.latitude,
+              longitude: zone.center.longitude,
+              latitudeDelta: 0.015,
+              longitudeDelta: 0.015,
+            },
+            MAP_CONFIG.recenterAnimationDurationMs
+          );
+        }}
+      />
+
+      {/* 7. Floating Bottom Navigation Bar (Selalu Tampil Menemani Peta) */}
       <FloatingNavBar currentTab="map" />
     </View>
   );

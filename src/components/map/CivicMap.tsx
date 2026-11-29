@@ -27,6 +27,7 @@ export const CivicMap = memo(function CivicMap({
   mapRef,
   trackingMode = "balanced",
   accuracy,
+  children,
 }: CivicMapProps) {
   return (
     <View style={styles.container}>
@@ -43,6 +44,9 @@ export const CivicMap = memo(function CivicMap({
         zoomEnabled={true}
         onPress={onMapPress}
       >
+        {/* Layer Geofencing & Children Overlays */}
+        {children}
+
         {/* User Location Marker (Hanya muncul jika koordinat telah diperoleh) */}
         {userLocation && (
           <UserLocationMarker

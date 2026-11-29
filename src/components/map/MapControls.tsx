@@ -54,6 +54,8 @@ export const MapControls = memo(function MapControls({
   onRecenter,
   isRecenterDisabled,
   onOpenSettings,
+  isGeofenceVisible = true,
+  onToggleGeofence,
 }: MapControlsProps) {
   return (
     <View style={styles.controlsRow} pointerEvents="box-none">
@@ -82,8 +84,30 @@ export const MapControls = memo(function MapControls({
         })}
       </View>
 
-      {/* 2. Sisi Kanan: Tombol Lokasi Saya & Tombol Pengaturan */}
+      {/* 2. Sisi Kanan: Tombol Lokasi Saya, Toggle Geofence & Tombol Pengaturan */}
       <View style={styles.rightActionRow} pointerEvents="box-none">
+        {onToggleGeofence && (
+          <TouchableOpacity
+            style={[
+              styles.geofenceToggleBtn,
+              isGeofenceVisible && styles.geofenceToggleBtnActive,
+            ]}
+            onPress={onToggleGeofence}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isGeofenceVisible
+                ? "Sembunyikan lapisan zona rawan bencana"
+                : "Tampilkan lapisan zona rawan bencana"
+            }
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          >
+            <Text style={styles.geofenceToggleIcon}>
+              {isGeofenceVisible ? "🛡️" : "⚪"}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         <TouchableOpacity
           style={[styles.recenterBtn, isRecenterDisabled && styles.recenterBtnDisabled]}
           onPress={onRecenter}
@@ -192,6 +216,28 @@ const styles = StyleSheet.create({
   },
   recenterTextDisabled: {
     color: "#94A3B8",
+  },
+  geofenceToggleBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255, 255, 255, 0.96)",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  geofenceToggleBtnActive: {
+    borderColor: "#EF4444",
+    backgroundColor: "#FEF2F2",
+  },
+  geofenceToggleIcon: {
+    fontSize: 14,
   },
   settingsBtn: {
     width: 34,

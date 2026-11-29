@@ -70,9 +70,6 @@ export default function ReportsScreen() {
   const [isExportingDoc, setIsExportingDoc] = useState<boolean>(false);
 
   useEffect(() => {
-    setDetailDocPreview(null);
-    setIsDocReaderVisible(true);
-
     let isMounted = true;
     if (selectedReport && isReportDocumentMedia(selectedReport)) {
       readDocumentPreviewTextAsync(selectedReport.mediaPath, {
@@ -83,6 +80,7 @@ export default function ReportsScreen() {
       }).then((res) => {
         if (isMounted) {
           setDetailDocPreview(res.content);
+          setIsDocReaderVisible(true);
         }
       });
     }
@@ -91,13 +89,23 @@ export default function ReportsScreen() {
     };
   }, [selectedReport]);
 
+  const handleCloseDetailModal = useCallback(() => {
+    setSelectedReport(null);
+    setDetailDocPreview(null);
+  }, []);
+
   // State untuk modal pembuatan laporan baru (Supabase Backed)
-  const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(false);
+  const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(
+    Boolean(params?.createWithVaultUri)
+  );
 
   // Jika dialihkan dari Document Vault dengan berkas yang dipilih, buka modal lapor otomatis
   useEffect(() => {
     if (params?.createWithVaultUri) {
-      setIsCreateModalVisible(true);
+      const timer = setTimeout(() => {
+        setIsCreateModalVisible(true);
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [params?.createWithVaultUri]);
 
@@ -371,7 +379,7 @@ export default function ReportsScreen() {
         visible={!!selectedReport}
         transparent
         animationType="fade"
-        onRequestClose={() => setSelectedReport(null)}
+        onRequestClose={handleCloseDetailModal}
       >
         <View style={styles.modalBackdrop}>
           <View
@@ -386,7 +394,7 @@ export default function ReportsScreen() {
               </Text>
               <AnimatedPressable
                 style={styles.modalCloseBtn}
-                onPress={() => setSelectedReport(null)}
+                onPress={handleCloseDetailModal}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"
                 accessibilityLabel="Tutup dialog rincian laporan"
@@ -492,7 +500,7 @@ export default function ReportsScreen() {
 
             <AnimatedPressable
               style={styles.modalActionBtn}
-              onPress={() => setSelectedReport(null)}
+              onPress={handleCloseDetailModal}
               accessibilityRole="button"
               accessibilityLabel="Tutup modal rincian"
             >

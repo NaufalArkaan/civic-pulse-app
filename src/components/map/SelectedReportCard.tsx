@@ -33,6 +33,7 @@ import { CivicReportCategory, CivicReportSeverity, ReportStatus } from "../../ty
 import { LAYOUT_CONSTRAINTS } from "../../constants/breakpoints";
 import { getReportPhotoUri } from "../../utils/reportMedia";
 import { CivicImage } from "../common/CivicImage";
+import { PhotoWatermarkOverlay } from "../common/PhotoWatermarkOverlay";
 
 const CATEGORY_NAMES: Record<CivicReportCategory, { label: string; bg: string; text: string; border: string }> = {
   "road-damage": { label: "Jalan Rusak", bg: "#EFF6FF", text: "#1D4ED8", border: "#BFDBFE" },
@@ -279,6 +280,11 @@ export const SelectedReportCard = memo(function SelectedReportCard({
                 style={styles.modalFullImage}
                 contentFit="contain"
                 label={report.title}
+              />
+              <PhotoWatermarkOverlay
+                coordinate={report.coordinate}
+                timestamp={report.createdAt}
+                locationName="Kota Malang, Jawa Timur"
               />
             </View>
           </View>

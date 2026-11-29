@@ -33,8 +33,10 @@ import { Coordinate } from "../../types/location";
 import { VaultFile } from "../../types/vault";
 import { documentVault } from "../../services/files/documentVault";
 import { THEME } from "../../constants/theme";
-import { AnimatedPressable } from "../common/AnimatedPressable";
 import { CivicImage } from "../common/CivicImage";
+import { PhotoWatermarkOverlay } from "../common/PhotoWatermarkOverlay";
+import { WatermarkData } from "../../types/watermark";
+import { createWatermarkData } from "../../utils/watermark";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
 import { normalizeLocalFileUri } from "../../utils/reportMedia";
 
@@ -92,6 +94,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
   const [selectedVaultFile, setSelectedVaultFile] = useState<string | null>(initialVaultFileUri || null);
   const [selectedVaultFileName, setSelectedVaultFileName] = useState<string | null>(initialVaultFileName || null);
   const [selectedVaultFileType, setSelectedVaultFileType] = useState<string | null>(initialVaultFileType || null);
+  const [photoWatermark, setPhotoWatermark] = useState<WatermarkData | null>(null);
   const [latitude, setLatitude] = useState<string>(defaultCoordinate.latitude.toString());
   const [longitude, setLongitude] = useState<string>(defaultCoordinate.longitude.toString());
   const [isLocating, setIsLocating] = useState<boolean>(false);
@@ -211,6 +214,16 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
         setSelectedVaultFile(res.data.localUri);
         setSelectedVaultFileName(res.data.displayName);
         setSelectedVaultFileType("photo");
+
+        // Bentuk metadata watermark bukti lapangan koordinat & waktu
+        const latNum = parseFloat(latitude) || defaultCoordinate.latitude;
+        const lngNum = parseFloat(longitude) || defaultCoordinate.longitude;
+        const wm = createWatermarkData(
+          { latitude: latNum, longitude: lngNum },
+          { locationName: "Kota Malang, Jawa Timur", cameraSource: "camera" }
+        );
+        setPhotoWatermark(wm);
+
         const listRes = await documentVault.listFiles();
         if (listRes.success && listRes.data) {
           setVaultFiles(listRes.data.filter((f) => !f.isMissing));
@@ -223,7 +236,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     } finally {
       setIsImportingToVault(false);
     }
-  }, []);
+  }, [latitude, longitude, defaultCoordinate]);
 
   // Ambil Foto dari Galeri HP
   const handlePickPhotoToVault = useCallback(async () => {
@@ -256,6 +269,16 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
         setSelectedVaultFile(res.data.localUri);
         setSelectedVaultFileName(res.data.displayName);
         setSelectedVaultFileType("photo");
+
+        // Bentuk metadata watermark bukti lapangan koordinat & waktu
+        const latNum = parseFloat(latitude) || defaultCoordinate.latitude;
+        const lngNum = parseFloat(longitude) || defaultCoordinate.longitude;
+        const wm = createWatermarkData(
+          { latitude: latNum, longitude: lngNum },
+          { locationName: "Kota Malang, Jawa Timur", cameraSource: "gallery" }
+        );
+        setPhotoWatermark(wm);
+
         const listRes = await documentVault.listFiles();
         if (listRes.success && listRes.data) {
           setVaultFiles(listRes.data.filter((f) => !f.isMissing));
@@ -268,7 +291,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     } finally {
       setIsImportingToVault(false);
     }
-  }, []);
+  }, [latitude, longitude, defaultCoordinate]);
 
   // Pilih Dokumen PDF dari HP
   const handlePickDocToVault = useCallback(async () => {
@@ -332,6 +355,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     setSelectedVaultFile(null);
     setSelectedVaultFileName(null);
     setSelectedVaultFileType(null);
+    setPhotoWatermark(null);
     setLatitude(defaultCoordinate.latitude.toString());
     setLongitude(defaultCoordinate.longitude.toString());
     setErrorMessage(null);
@@ -711,40 +735,54 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                     selectedVaultFile.endsWith(".jpg") ||
                     selectedVaultFile.endsWith(".jpeg") ||
                     selectedVaultFile.endsWith(".png") ? (
-                      <CivicImage
-                        uri={selectedVaultFile}
-                        fallbackUri={null}
-                        category={category}
-                        compact
-                        style={styles.previewImageThumb}
-                        accessibilityLabel="Pratinjau foto terpilih"
-                      />
+                      <View style={styles.watermarkedPreviewContainer}>
+                        <CivicImage
+                          uri={selectedVaultFile}
+                          fallbackUri={null}
+                          category={category}
+                          style={styles.watermarkedImage}
+                          accessibilityLabel="Pratinjau foto dengan watermark koordinat dan waktu"
+                        />
+                        <PhotoWatermarkOverlay
+                          watermark={photoWatermark}
+                          coordinate={{
+                            latitude: parseFloat(latitude) || defaultCoordinate.latitude,
+                            longitude: parseFloat(longitude) || defaultCoordinate.longitude,
+                          }}
+                          locationName="Kota Malang, Jawa Timur"
+                        />
+                      </View>
                     ) : (
                       <View style={styles.previewDocPlaceholder}>
                         <Text style={styles.previewDocText}>DOC</Text>
                       </View>
                     )}
-                    <View style={styles.previewInfo}>
-                      <Text style={styles.previewFilename} numberOfLines={1}>
-                        {selectedVaultFileName || "Berkas Foto Terpilih"}
-                      </Text>
-                      <Text style={styles.previewStatus}>Siap diunggah ke server</Text>
+                    <View style={styles.previewMetaStrip}>
+                      <View style={styles.previewInfo}>
+                        <Text style={styles.previewFilename} numberOfLines={1}>
+                          {selectedVaultFileName || "Berkas Foto Terpilih"}
+                        </Text>
+                        <Text style={styles.previewStatus}>
+                          🛡️ Watermark Koordinat & Waktu Tersemat
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.removePhotoBtn}
+                        onPress={() => {
+                          setSelectedVaultFile(null);
+                          setSelectedVaultFileName(null);
+                          setSelectedVaultFileType(null);
+                          setPhotoWatermark(null);
+                        }}
+                        disabled={isSubmitting}
+                        activeOpacity={0.7}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Hapus lampiran foto"
+                      >
+                        <Text style={styles.removePhotoBtnText}>Ganti / Hapus</Text>
+                      </TouchableOpacity>
                     </View>
-                    <TouchableOpacity
-                      style={styles.removePhotoBtn}
-                      onPress={() => {
-                        setSelectedVaultFile(null);
-                        setSelectedVaultFileName(null);
-                        setSelectedVaultFileType(null);
-                      }}
-                      disabled={isSubmitting}
-                      activeOpacity={0.7}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Hapus lampiran foto"
-                    >
-                      <Text style={styles.removePhotoBtnText}>Hapus</Text>
-                    </TouchableOpacity>
                   </View>
                 ) : (
                   /* Area Tombol Tambah Foto Sederhana */
@@ -1179,14 +1217,32 @@ const styles = StyleSheet.create({
     color: "#2563EB",
   },
   photoPreviewCard: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: "column",
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
     borderColor: "#E2E8F0",
-    borderRadius: 8,
-    padding: 8,
-    gap: 10,
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+  },
+  watermarkedPreviewContainer: {
+    width: "100%",
+    height: 180,
+    borderRadius: 10,
+    overflow: "hidden",
+    position: "relative",
+    backgroundColor: "#0F172A",
+  },
+  watermarkedImage: {
+    width: "100%",
+    height: "100%",
+  },
+  previewMetaStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    width: "100%",
+    paddingHorizontal: 2,
   },
   previewImageThumb: {
     width: 44,
