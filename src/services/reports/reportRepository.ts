@@ -19,6 +19,7 @@ import {
 } from "../supabase/supabaseClient";
 import { supabaseStorageService } from "../supabase/supabaseStorageService";
 import { classifyAppError } from "../../utils/errorTaxonomy";
+import { resolveLocalImageUriAsync } from "../../utils/reportMedia";
 
 export type MutationSyncOutcome = "confirmed_remote" | "queued_offline" | "updated_local";
 
@@ -52,6 +53,14 @@ export class ReportRepository {
         local &&
         new Date(local.updatedAt).getTime() >= new Date(remote.updatedAt).getTime()
       ) {
+        // Jika remote memiliki URL foto portabel (http/https/data:), utamakan daripada URI lokal perangkat lain
+        if (
+          remote.mediaPath &&
+          (remote.mediaPath.startsWith("http") || remote.mediaPath.startsWith("data:")) &&
+          (!local.mediaPath || (!local.mediaPath.startsWith("http") && !local.mediaPath.startsWith("data:")))
+        ) {
+          local.mediaPath = remote.mediaPath;
+        }
         mergedMap.set(remote.id, local);
       } else {
         mergedMap.set(remote.id, remote);
@@ -95,6 +104,28 @@ export class ReportRepository {
         // Ambil semua laporan aktif lalu terapkan merge & filter agar perubahan status lokal selalu sinkron
         const remote = await supabaseRestClient.fetchReports();
         if (remote.data && !remote.error) {
+          // Self-Healing Laporan: Periksa apakah ada laporan lama yang media_path-nya masih berupa file:// lokal.
+          // Jika berkas tersebut ada di perangkat ini (perangkat pembuat laporan), unggah ke Supabase Storage
+          // agar perangkat lain (seperti HP teman) dapat segera melihat foto yang identik tanpa membebani database dengan Base64.
+          for (const r of remote.data) {
+            if (r.mediaPath && (r.mediaPath.startsWith("file://") || r.mediaPath.startsWith("content://"))) {
+              if (supabaseStorageService.isConfigured()) {
+                supabaseStorageService.uploadReportPhotoAsync(r.mediaPath, r.id).then(async (upRes) => {
+                  if (upRes.success && upRes.publicUrl) {
+                    const healed: Report = {
+                      ...r,
+                      mediaPath: upRes.publicUrl,
+                      updatedAt: new Date().toISOString(),
+                    };
+                    this.localOverrides.set(r.id, healed);
+                    await reportCacheRepository.upsertReport(healed);
+                    await supabaseRestClient.upsertReportRemote(healed, `heal_${r.id}_${Date.now()}`);
+                  }
+                }).catch(() => {});
+              }
+            }
+          }
+
           const mergedAll = this.mergeAndFilterReports(remote.data);
           await reportCacheRepository.upsertReports(mergedAll);
 
@@ -162,25 +193,38 @@ export class ReportRepository {
 
     if (isOnline) {
       if (supabaseRestClient.isReady()) {
-        // Unggah foto lokal ke Supabase Storage terlebih dahulu agar URL publik konsisten di seluruh perangkat
+        // Unggah foto lokal ke Supabase Storage terlebih dahulu.
+        // Foto harus berhasil terunggah ke bucket sebelum laporan dikirim ke database publik,
+        // sehingga URL publik konsisten di seluruh perangkat tanpa menyimpan Base64 besar di tabel.
         if (
           report.mediaPath &&
           !report.mediaPath.startsWith("http") &&
-          supabaseStorageService.isConfigured()
+          !report.mediaPath.startsWith("data:")
         ) {
-          try {
-            const uploadRes = await supabaseStorageService.uploadReportPhotoAsync(
-              report.mediaPath,
-              report.id
-            );
-            if (uploadRes.success && uploadRes.publicUrl) {
-              report.mediaPath = uploadRes.publicUrl;
-              this.localOverrides.set(report.id, report);
-              await reportCacheRepository.upsertReport(report);
-            }
-          } catch {
-            // Lanjutkan jika upload storage gagal sementara
+          if (!supabaseStorageService.isConfigured()) {
+            return {
+              success: false,
+              data: null,
+              error: "Supabase Storage belum dikonfigurasi. Pastikan bucket civic-reports-media siap.",
+            };
           }
+
+          const uploadRes = await supabaseStorageService.uploadReportPhotoAsync(
+            report.mediaPath,
+            report.id
+          );
+
+          if (!uploadRes.success || !uploadRes.publicUrl) {
+            return {
+              success: false,
+              data: null,
+              error: uploadRes.error || "Gagal mengunggah foto ke Supabase Storage. Silakan coba lagi.",
+            };
+          }
+
+          report.mediaPath = uploadRes.publicUrl;
+          this.localOverrides.set(report.id, report);
+          await reportCacheRepository.upsertReport(report);
         }
 
         const remoteRes = await supabaseRestClient.upsertReportRemote(report, idempotencyKey);
@@ -385,25 +429,33 @@ export class ReportRepository {
 
         if (op.type === "CREATE_REPORT" || op.operation_type === "CREATE_REPORT") {
           const reportPayload: Report = { ...op.payload };
-          // Jika foto masih berupa URI lokal saat offline, unggah ke Supabase Storage terlebih dahulu
+          // Jika foto masih berupa URI lokal saat dibuat offline, unggah ke Supabase Storage terlebih dahulu.
+          // Hanya jika foto berhasil terunggah, laporan dikirim ke Supabase PostgREST dengan URL publik.
           if (
             reportPayload.mediaPath &&
             !reportPayload.mediaPath.startsWith("http") &&
-            supabaseStorageService.isConfigured()
+            !reportPayload.mediaPath.startsWith("data:")
           ) {
-            try {
+            let uploadSuccess = false;
+            if (supabaseStorageService.isConfigured()) {
               const uploadRes = await supabaseStorageService.uploadReportPhotoAsync(
                 reportPayload.mediaPath,
                 reportPayload.id
               );
               if (uploadRes.success && uploadRes.publicUrl) {
                 reportPayload.mediaPath = uploadRes.publicUrl;
-                this.localOverrides.set(reportPayload.id, reportPayload);
-                await reportCacheRepository.upsertReport(reportPayload);
+                uploadSuccess = true;
               }
-            } catch {
-              // Jika upload gagal, operasi outbox akan di-retry sesuai kebijakan backoff
             }
+
+            if (!uploadSuccess) {
+              // Jika upload foto gagal, tahan operasi ini di antrean outbox untuk dicoba lagi nanti.
+              // JANGAN mengirim URI lokal perangkat ke database publik.
+              continue;
+            }
+
+            this.localOverrides.set(reportPayload.id, reportPayload);
+            await reportCacheRepository.upsertReport(reportPayload);
           }
 
           if (supabaseRestClient.isReady()) {

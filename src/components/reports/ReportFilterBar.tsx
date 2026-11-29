@@ -24,10 +24,10 @@ type ReportFilterBarProps = {
 
 const CATEGORIES: { label: string; value: CivicReportCategory | "all" }[] = [
   { label: "Semua Kategori", value: "all" },
-  { label: "🚧 Jalan", value: "road-damage" },
-  { label: "🌊 Banjir", value: "flood" },
-  { label: "⚠️ Longsor", value: "landslide" },
-  { label: "💡 Lampu PJU", value: "street-light" },
+  { label: "Jalan Rusak", value: "road-damage" },
+  { label: "Banjir", value: "flood" },
+  { label: "Tanah Longsor", value: "landslide" },
+  { label: "Lampu PJU", value: "street-light" },
 ];
 
 const STATUSES: { label: string; value: ReportStatus | "all" }[] = [

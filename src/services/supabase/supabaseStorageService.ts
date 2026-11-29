@@ -90,7 +90,7 @@ export class SupabaseStorageService {
       };
     }
 
-    // Jika Supabase belum dikonfigurasi di environment, tetap izinkan fallback lokal
+    // Jika Supabase belum dikonfigurasi di environment, kembalikan error deskriptif
     if (!this.isConfigured()) {
       return {
         success: false,
@@ -144,13 +144,12 @@ export class SupabaseStorageService {
         };
       }
 
-      // Coba fallback dengan Base64 / multipart jika binary streaming diblokir
+      // 4. Jika binary streaming gagal, coba upload via binary buffer
       try {
         const base64Data = await FileSystem.readAsStringAsync(normalized, {
           encoding: FileSystem.EncodingType.Base64,
         });
 
-        // Konversi base64 ke binary buffer array
         const byteCharacters = atob(base64Data);
         const byteNumbers = new Array(byteCharacters.length);
         for (let i = 0; i < byteCharacters.length; i++) {
@@ -178,15 +177,35 @@ export class SupabaseStorageService {
             error: null,
           };
         }
+
+        const errText = await fetchRes.text();
+        let detail = "";
+        try {
+          const parsed = JSON.parse(errText);
+          if (parsed.message) detail = `: ${parsed.message}`;
+        } catch {}
+
+        return {
+          success: false,
+          publicUrl: null,
+          storagePath: null,
+          error: `Gagal mengunggah foto ke Supabase Storage (HTTP ${fetchRes.status}${detail}).`,
+        };
       } catch {
-        // Abaikan dan gunakan error response awal
+        // Gunakan error response uploadResponse awal
       }
+
+      let detail = "";
+      try {
+        const parsed = JSON.parse(uploadResponse.body || "{}");
+        if (parsed.message) detail = `: ${parsed.message}`;
+      } catch {}
 
       return {
         success: false,
         publicUrl: null,
         storagePath: null,
-        error: `Gagal mengunggah foto ke Supabase Storage (Status HTTP ${uploadResponse.status}).`,
+        error: `Gagal mengunggah foto ke Supabase Storage (HTTP ${uploadResponse.status}${detail}).`,
       };
     } catch (err: any) {
       return {

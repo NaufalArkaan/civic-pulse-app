@@ -25,13 +25,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
-    SecureStoreCard,
     VaultEmptyState,
     VaultFileList,
     VaultFilePreviewModal,
     VaultHeader,
     VaultJitModal,
-    VaultPermissionNotice,
 } from "../components/vault";
 import { FloatingNavBar } from "../components/common";
 import { useDocumentVault } from "../hooks/useDocumentVault";
@@ -53,6 +51,9 @@ export default function VaultScreen() {
   // State untuk Pratinjau Berkas
   const [selectedFile, setSelectedFile] = useState<VaultFile | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState<boolean>(false);
+
+  // State untuk Modal Opsi Tambah Berkas (Kamera, Galeri, PDF, Catatan Kustom)
+  const [isAddOptionsVisible, setIsAddOptionsVisible] = useState<boolean>(false);
 
   // State untuk Just-In-Time (JIT) Runtime Permission & Scoped Storage Modal
   const [isJitModalVisible, setIsJitModalVisible] = useState<boolean>(false);
@@ -246,7 +247,6 @@ ${docNotes.trim() || "-"}`;
       <View style={[styles.contentWrapper, centeredContainerStyle]}>
         {/* Header Bar dengan Ringkasan Metrik (KB / MB) */}
         <VaultHeader
-          onBack={handleBackToMap}
           onRefresh={refreshFiles}
           isRefreshing={loading}
           totalFiles={files.length}
@@ -283,78 +283,10 @@ ${docNotes.trim() || "-"}`;
             </View>
           )}
 
-          {/* Deliverable 1: Integrasi expo-secure-store (Input Kredensial Nyata) */}
-          <SecureStoreCard />
-
-          {/* Alur Kerja Produksi: Hubungan Nyata Document Vault & Laporan Mitigasi */}
-          <View style={styles.workflowCard}>
-            <View style={styles.workflowHeader}>
-              <View style={styles.workflowIconCircle}>
-                <Text style={styles.workflowIcon}>🛡️</Text>
-              </View>
-              <View style={styles.workflowTitleBox}>
-                <Text style={styles.workflowTitle}>
-                  Alur Bukti Lapangan & Mitigasi
-                </Text>
-                <Text style={styles.workflowSubtitle}>
-                  Standar Sistem Tanggap Bencana & Infrastruktur (SDG 11)
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.workflowSteps}>
-              <View style={styles.stepRow}>
-                <View style={styles.stepNumberBadge}>
-                  <Text style={styles.stepNumberText}>1</Text>
-                </View>
-                <Text style={styles.stepDesc}>
-                  <Text style={styles.stepBold}>Brankas Dokumen:</Text> Berkas
-                  bukti fisik asli berukuran besar (foto resolusi tinggi,
-                  dokumen PDF inspeksi hingga 150 MB) disimpan secara terisolasi
-                  di Scoped Storage lokal.
-                </Text>
-              </View>
-              <View style={styles.stepRow}>
-                <View style={styles.stepNumberBadge}>
-                  <Text style={styles.stepNumberText}>2</Text>
-                </View>
-                <Text style={styles.stepDesc}>
-                  <Text style={styles.stepBold}>Laporan & Mitigasi:</Text> Saat
-                  mengajukan laporan publik, Anda dapat menautkan berkas bukti
-                  dari Brankas ini sebagai lampiran resmi.
-                </Text>
-              </View>
-              <View style={styles.stepRow}>
-                <View style={styles.stepNumberBadge}>
-                  <Text style={styles.stepNumberText}>3</Text>
-                </View>
-                <Text style={styles.stepDesc}>
-                  <Text style={styles.stepBold}>Tindak Lanjut:</Text> Petugas
-                  memverifikasi laporan bersama lampiran bukti, mengeksekusi
-                  perbaikan lapangan, hingga status selesai.
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={styles.ctaReportBtn}
-              onPress={() => router.push("/reports")}
-              accessibilityRole="button"
-              accessibilityLabel="Buka menu Laporan dan Mitigasi"
-            >
-              <Text style={styles.ctaReportBtnText}>
-                🚀 Buka Menu Laporan & Tautkan Bukti Vault
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Deliverable 2: Integrasi expo-file-system (Scoped Storage Sandbox Hingga 150 MB) */}
+          {/* Daftar Berkas & Bukti Laporan Lapangan */}
           {files.length === 0 && !loading ? (
             <VaultEmptyState
-              onImportDocument={handleTriggerImport}
-              onImportImage={handleTriggerImportImage}
-              onTakePhoto={handleTriggerTakePhoto}
-              onCreateDemoReport={handleOpenCreateModal}
+              onAddFile={() => setIsAddOptionsVisible(true)}
               isImporting={isImporting}
             />
           ) : (
@@ -362,20 +294,144 @@ ${docNotes.trim() || "-"}`;
               files={files}
               onOpenFile={handleOpenFile}
               onDeleteFile={handleDeleteFile}
-              onImportDocument={handleTriggerImport}
-              onImportImage={handleTriggerImportImage}
-              onTakePhoto={handleTriggerTakePhoto}
-              onCreateDemoReport={handleOpenCreateModal}
+              onAddFile={() => setIsAddOptionsVisible(true)}
               isImporting={isImporting}
             />
           )}
 
-          {/* Deliverable 3: Edukasi Just-In-Time Runtime Permission & Scoped Storage */}
-          <VaultPermissionNotice />
+          {/* Ringkasan Keamanan & Privasi Ringkas di Bagian Bawah */}
+          <View style={styles.privacyNoticeCard}>
+            <View style={styles.privacyNoticeHeader}>
+              <View style={styles.privacyShieldDot} />
+              <Text style={styles.privacyNoticeTitle}>Penyimpanan Terisolasi (Scoped Storage)</Text>
+            </View>
+            <Text style={styles.privacyNoticeDesc}>
+              Semua berkas dan dokumen bukti laporan dienkripsi dan diisolasi secara aman di dalam sandbox perangkat. Kredensial akun dilindungi oleh Hardware Keystore yang dapat dikelola melalui tab Profil.
+            </Text>
+          </View>
 
           <View style={styles.bottomSpacer} />
         </ScrollView>
       </View>
+
+      {/* Modal Pilihan Tambah Berkas (Action Sheet Minimalis) */}
+      <Modal
+        visible={isAddOptionsVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsAddOptionsVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.actionModalBackdrop}
+          activeOpacity={1}
+          onPress={() => setIsAddOptionsVisible(false)}
+        >
+          <View style={styles.actionSheetCard}>
+            <View style={styles.actionSheetHeader}>
+              <Text style={styles.actionSheetTitle}>Tambah Berkas Bukti</Text>
+              <Text style={styles.actionSheetSubtitle}>
+                Pilih metode penambahan berkas ke dalam penyimpanan dokumen aman
+              </Text>
+            </View>
+
+            <View style={styles.actionOptionList}>
+              <TouchableOpacity
+                style={styles.actionOptionItem}
+                activeOpacity={0.7}
+                onPress={() => {
+                  setIsAddOptionsVisible(false);
+                  handleTriggerTakePhoto();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Ambil Foto Kamera"
+              >
+                <View style={[styles.actionIconBadge, { backgroundColor: "#EFF6FF" }]}>
+                  <Text style={[styles.actionBadgeText, { color: "#2563EB" }]}>CAM</Text>
+                </View>
+                <View style={styles.actionOptionTextBox}>
+                  <Text style={styles.actionOptionTitle}>Ambil Foto (Kamera)</Text>
+                  <Text style={styles.actionOptionDesc}>
+                    Buka kamera untuk mengambil foto dokumentasi langsung di lokasi
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.actionOptionItem}
+                activeOpacity={0.7}
+                onPress={() => {
+                  setIsAddOptionsVisible(false);
+                  handleTriggerImportImage();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Pilih Foto dari Galeri"
+              >
+                <View style={[styles.actionIconBadge, { backgroundColor: "#F0FDF4" }]}>
+                  <Text style={[styles.actionBadgeText, { color: "#16A34A" }]}>IMG</Text>
+                </View>
+                <View style={styles.actionOptionTextBox}>
+                  <Text style={styles.actionOptionTitle}>Pilih dari Galeri</Text>
+                  <Text style={styles.actionOptionDesc}>
+                    Pilih foto dokumentasi yang tersimpan di galeri perangkat
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.actionOptionItem}
+                activeOpacity={0.7}
+                onPress={() => {
+                  setIsAddOptionsVisible(false);
+                  handleTriggerImport();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Pilih Dokumen PDF"
+              >
+                <View style={[styles.actionIconBadge, { backgroundColor: "#EEF2FF" }]}>
+                  <Text style={[styles.actionBadgeText, { color: "#4F46E5" }]}>PDF</Text>
+                </View>
+                <View style={styles.actionOptionTextBox}>
+                  <Text style={styles.actionOptionTitle}>Pilih Dokumen PDF</Text>
+                  <Text style={styles.actionOptionDesc}>
+                    Impor berkas dokumen berita acara atau laporan teknis
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.actionOptionItem}
+                activeOpacity={0.7}
+                onPress={() => {
+                  setIsAddOptionsVisible(false);
+                  handleOpenCreateModal();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Catatan Bukti Kustom"
+              >
+                <View style={[styles.actionIconBadge, { backgroundColor: "#F8FAFC" }]}>
+                  <Text style={[styles.actionBadgeText, { color: "#475569" }]}>DOC</Text>
+                </View>
+                <View style={styles.actionOptionTextBox}>
+                  <Text style={styles.actionOptionTitle}>Catatan Bukti Kustom</Text>
+                  <Text style={styles.actionOptionDesc}>
+                    Buat catatan bukti tertulis baru dengan simulasi paket data
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.actionCancelBtn}
+              activeOpacity={0.8}
+              onPress={() => setIsAddOptionsVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Batal tambah berkas"
+            >
+              <Text style={styles.actionCancelBtnText}>Batal</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
 
       {/* Modal Pratinjau Berkas */}
       {selectedFile && (
@@ -824,6 +880,36 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#0F172A",
   },
+  privacyNoticeCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginTop: 14,
+  },
+  privacyNoticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 6,
+  },
+  privacyShieldDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#2563EB",
+  },
+  privacyNoticeTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  privacyNoticeDesc: {
+    fontSize: 11.5,
+    color: "#64748B",
+    lineHeight: 16,
+  },
   ctaReportBtn: {
     backgroundColor: "#208AEF",
     paddingVertical: 11,
@@ -835,5 +921,94 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 12.5,
     fontWeight: "800",
+  },
+  actionModalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.6)",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    padding: 16,
+  },
+  actionSheetCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    width: "100%",
+    maxWidth: 480,
+    padding: 20,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    marginBottom: 20,
+  },
+  actionSheetHeader: {
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+    paddingBottom: 12,
+    marginBottom: 8,
+  },
+  actionSheetTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  actionSheetSubtitle: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  actionOptionList: {
+    gap: 8,
+    marginVertical: 10,
+  },
+  actionOptionItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    gap: 12,
+  },
+  actionIconBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionBadgeText: {
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  actionOptionTextBox: {
+    flex: 1,
+  },
+  actionOptionTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginBottom: 2,
+  },
+  actionOptionDesc: {
+    fontSize: 11.5,
+    color: "#64748B",
+    lineHeight: 15,
+  },
+  actionCancelBtn: {
+    marginTop: 4,
+    backgroundColor: "#F1F5F9",
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionCancelBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#475569",
   },
 });

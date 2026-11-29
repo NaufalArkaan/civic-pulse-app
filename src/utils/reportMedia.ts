@@ -149,33 +149,35 @@ export function normalizeLocalFileUri(uri: string | null | undefined): string | 
 }
 
 /**
- * Mendapatkan URI foto bukti lapangan untuk laporan insiden
+ * Mendapatkan URI foto bukti lapangan untuk laporan insiden.
+ * KETENTUAN INTEGRITAS FOTO:
+ * - Jika laporan memiliki foto (URL remote http/https, data URI, atau file lokal), kembalikan URI tersebut.
+ * - Jika laporan TIDAK memiliki foto, kembalikan null agar komponen menampilkan placeholder
+ *   kategori yang jujur dan konsisten, BUKAN foto stok Unsplash yang keliru/berbeda antarperangkat.
  */
-export function getReportPhotoUri(report: Report): string {
-  if (report.mediaPath) {
-    if (isReportDocumentMedia(report)) {
-      return (
-        DISASTER_CATEGORY_PHOTOS[report.category] ||
-        DISASTER_CATEGORY_PHOTOS["road-damage"]
-      );
-    }
-
-    const normalized = normalizeLocalFileUri(report.mediaPath) || report.mediaPath;
-    if (
-      normalized.startsWith("http://") ||
-      normalized.startsWith("https://") ||
-      normalized.startsWith("file://") ||
-      normalized.startsWith("content://") ||
-      normalized.startsWith("data:")
-    ) {
-      return normalized;
-    }
+export function getReportPhotoUri(report: Report): string | null {
+  if (!report.mediaPath) {
+    return null;
   }
 
-  return (
-    DISASTER_CATEGORY_PHOTOS[report.category] ||
-    DISASTER_CATEGORY_PHOTOS["road-damage"]
-  );
+  if (isReportDocumentMedia(report)) {
+    return null;
+  }
+
+  const normalized = normalizeLocalFileUri(report.mediaPath) || report.mediaPath;
+  if (
+    normalized.startsWith("http://") ||
+    normalized.startsWith("https://") ||
+    normalized.startsWith("data:")
+  ) {
+    return normalized;
+  }
+
+  if (normalized.startsWith("file://") || normalized.startsWith("content://")) {
+    return normalized;
+  }
+
+  return null;
 }
 
 /**

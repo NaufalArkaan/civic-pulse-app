@@ -3,15 +3,16 @@
  * Component: ReportCreateModal (Form Pelaporan Insiden Berbasis Supabase)
  * Role: Anggota 2 (Syahril - Lead Frontend & Performance Specialist)
  *
- * Responsiveness, Accessibility & Truthful Submission:
+ * Desain Minimalis, Bersih & Profesional:
+ * - Layout kartu responsif dengan tinggi eksplisit agar ScrollView tidak kolaps pada Android.
+ * - Header tetap di atas dan sticky footer di bawah; isi form dapat di-scroll secara mandiri.
+ * - Tanpa emoji dekoratif (menggunakan tipografi tegas dan chip/segmented control rapi).
+ * - Warna utama biru Civic Pulse (#2563EB) dengan latar off-white (#F8FAFC) dan border konsisten.
  * - Validasi formulir deklaratif inline (Judul 5-160 karakter, Deskripsi 10-2000 karakter).
  * - KeyboardAvoidingView adaptif untuk mencegah tertutupnya input oleh keyboard virtual.
- * - State pengiriman terkelola (submitting indicator, disable aksi ganda).
- * - Touch target >= 44 dp dan accessible labels/hints.
- * - Terintegrasi langsung dengan Supabase PostgREST & Offline Outbox via ReportRepository.
  */
 
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
   Modal,
   StyleSheet,
@@ -31,7 +32,6 @@ import { Report, CivicReportCategory, CivicReportSeverity } from "../../types/re
 import { Coordinate } from "../../types/location";
 import { VaultFile } from "../../types/vault";
 import { documentVault } from "../../services/files/documentVault";
-import { LAYOUT_CONSTRAINTS } from "../../constants/breakpoints";
 import { THEME } from "../../constants/theme";
 import { AnimatedPressable } from "../common/AnimatedPressable";
 import { CivicImage } from "../common/CivicImage";
@@ -50,17 +50,17 @@ export type ReportCreateModalProps = {
   initialVaultFileType?: "photo" | "document" | "other" | null;
 };
 
-const CATEGORIES: { label: string; value: CivicReportCategory; icon: string }[] = [
-  { label: "Kerusakan Jalan", value: "road-damage", icon: "🚧" },
-  { label: "Banjir / Genangan", value: "flood", icon: "🌊" },
-  { label: "Tanah Longsor", value: "landslide", icon: "⚠️" },
-  { label: "Lampu PJU Padam", value: "street-light", icon: "💡" },
+const CATEGORIES: { label: string; value: CivicReportCategory }[] = [
+  { label: "Jalan Rusak", value: "road-damage" },
+  { label: "Banjir", value: "flood" },
+  { label: "Tanah Longsor", value: "landslide" },
+  { label: "Lampu PJU", value: "street-light" },
 ];
 
-const SEVERITIES: { label: string; value: CivicReportSeverity; color: string }[] = [
-  { label: "Rendah", value: "low", color: "#059669" },
-  { label: "Sedang", value: "medium", color: "#D97706" },
-  { label: "Kritis", value: "high", color: "#DC2626" },
+const SEVERITIES: { label: string; value: CivicReportSeverity; color: string; activeBg: string }[] = [
+  { label: "Rendah", value: "low", color: "#059669", activeBg: "#ECFDF5" },
+  { label: "Sedang", value: "medium", color: "#D97706", activeBg: "#FFFBEB" },
+  { label: "Kritis", value: "high", color: "#DC2626", activeBg: "#FEF2F2" },
 ];
 
 const MALANG_LANDMARKS = [
@@ -68,7 +68,7 @@ const MALANG_LANDMARKS = [
   { label: "Jl. Soehat", lat: -7.9418, lng: 112.6165 },
   { label: "Tlogomas", lat: -7.9225, lng: 112.5982 },
   { label: "Veteran", lat: -7.9541, lng: 112.6142 },
-  { label: "Pujon-Batu", lat: -7.8655, lng: 112.4968 },
+  { label: "Pujon", lat: -7.8655, lng: 112.4968 },
 ];
 
 const DEFAULT_COORDINATE: Coordinate = { latitude: -7.9826, longitude: 112.6308 };
@@ -97,10 +97,10 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isImportingToVault, setIsImportingToVault] = useState(false);
+  const [showVaultPicker, setShowVaultPicker] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Ref untuk melacak perubahan visibilitas modal agar form tidak ter-reset saat re-render
-  const prevVisibleRef = React.useRef(false);
+  const prevVisibleRef = useRef(false);
 
   // Sinkronisasi koordinat awal & berkas tautan HANYA saat modal pertama kali dibuka
   useEffect(() => {
@@ -111,14 +111,14 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
       if (initialVaultFileUri) {
         const cleanUri = normalizeLocalFileUri(initialVaultFileUri) || initialVaultFileUri;
         setSelectedVaultFile(cleanUri);
-        setSelectedVaultFileName(initialVaultFileName || "Lampiran Document Vault");
+        setSelectedVaultFileName(initialVaultFileName || "Lampiran Berkas");
         setSelectedVaultFileType(initialVaultFileType || "photo");
       }
     }
     prevVisibleRef.current = visible;
   }, [visible, defaultCoordinate, initialVaultFileUri, initialVaultFileName, initialVaultFileType]);
 
-  // Muat berkas dari Document Vault (Scoped Storage) saat modal dibuka
+  // Muat berkas dari Document Vault saat modal dibuka
   useEffect(() => {
     if (visible) {
       documentVault.listFiles().then((res) => {
@@ -129,25 +129,25 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     }
   }, [visible]);
 
-  // Handler pengambilan koordinat GPS riil perangkat (LastKnown + Fresh Position with Timeout)
+  // Handler pengambilan koordinat GPS riil perangkat
   const handleGetGPSLocation = useCallback(async () => {
     setIsLocating(true);
     setErrorMessage(null);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
-        setErrorMessage("Izin akses lokasi ditolak. Silakan aktifkan izin lokasi di pengaturan atau gunakan titik cepat Malang.");
+        setErrorMessage("Izin akses lokasi ditolak. Aktifkan izin lokasi di pengaturan perangkat atau gunakan titik cepat.");
         return;
       }
 
-      // 1. Coba ambil koordinat terakhir perangkat (instan, <50ms)
+      // 1. Ambil posisi terakhir secara instan (<50ms)
       const lastKnown = await Location.getLastKnownPositionAsync({});
       if (lastKnown && lastKnown.coords) {
         setLatitude(lastKnown.coords.latitude.toFixed(6));
         setLongitude(lastKnown.coords.longitude.toFixed(6));
       }
 
-      // 2. Coba perbarui dengan posisi GPS akurat dengan timeout 5 detik
+      // 2. Perbarui dengan posisi GPS akurat dengan timeout 5 detik
       try {
         const freshPosition = await Promise.race([
           Location.getCurrentPositionAsync({
@@ -163,7 +163,6 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
           setLongitude(freshPosition.coords.longitude.toFixed(6));
         }
       } catch {
-        // Jika pembacaan baru timeout tapi lastKnown tersedia, tetap gunakan lastKnown
         if (!lastKnown) {
           throw new Error("Sensor GPS membutuhkan waktu lebih lama. Silakan pilih salah satu Titik Cepat Malang.");
         }
@@ -175,14 +174,14 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     }
   }, []);
 
-  // Quick Action: Ambil Foto Kamera Langsung di Lokasi (Anti-Fraud / SDG 11)
+  // Ambil Foto dari Kamera Langsung di Lokasi
   const handleTakePhotoWithCamera = useCallback(async () => {
     setIsImportingToVault(true);
     setErrorMessage(null);
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== "granted") {
-        setErrorMessage("Izin kamera diperlukan untuk mengambil foto bukti kerusakan langsung di lokasi.");
+        setErrorMessage("Izin kamera diperlukan untuk mengambil foto bukti di lokasi.");
         return;
       }
 
@@ -217,7 +216,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
           setVaultFiles(listRes.data.filter((f) => !f.isMissing));
         }
       } else {
-        setErrorMessage(res.error || "Gagal menyimpan foto kamera ke Document Vault.");
+        setErrorMessage(res.error || "Gagal menyimpan foto kamera ke penyimpanan lokal.");
       }
     } catch (err: any) {
       setErrorMessage("Gagal mengambil foto kamera: " + (err?.message || "Kesalahan tidak diketahui."));
@@ -226,14 +225,14 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     }
   }, []);
 
-  // Quick Action: Ambil Foto dari HP, simpan ke Vault, & langsung tautkan sebagai bukti laporan
+  // Ambil Foto dari Galeri HP
   const handlePickPhotoToVault = useCallback(async () => {
     setIsImportingToVault(true);
     setErrorMessage(null);
     try {
       const pickerResult = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        quality: 0.9,
+        quality: 0.85,
         allowsEditing: false,
         base64: true,
       });
@@ -262,7 +261,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
           setVaultFiles(listRes.data.filter((f) => !f.isMissing));
         }
       } else {
-        setErrorMessage(res.error || "Gagal menyimpan foto ke Document Vault.");
+        setErrorMessage(res.error || "Gagal menyimpan foto ke penyimpanan lokal.");
       }
     } catch (err: any) {
       setErrorMessage("Gagal memilih foto: " + (err?.message || "Kesalahan tidak diketahui."));
@@ -271,7 +270,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     }
   }, []);
 
-  // Quick Action: Pilih Dokumen PDF dari HP, simpan ke Vault, & langsung tautkan sebagai bukti
+  // Pilih Dokumen PDF dari HP
   const handlePickDocToVault = useCallback(async () => {
     setIsImportingToVault(true);
     setErrorMessage(null);
@@ -293,7 +292,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
       }
 
       const asset = pickerResult.assets[0];
-      const fileName = asset.name || `dokumen_bukti_${Date.now()}`;
+      const fileName = asset.name || `dokumen_${Date.now()}`;
       const res = await documentVault.importFile(
         asset.uri,
         fileName,
@@ -311,7 +310,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
           setVaultFiles(listRes.data.filter((f) => !f.isMissing));
         }
       } else {
-        setErrorMessage(res.error || "Gagal menyimpan dokumen ke Document Vault.");
+        setErrorMessage(res.error || "Gagal menyimpan dokumen ke penyimpanan lokal.");
       }
     } catch (err: any) {
       setErrorMessage("Gagal memilih dokumen: " + (err?.message || "Kesalahan tidak diketahui."));
@@ -336,6 +335,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     setLatitude(defaultCoordinate.latitude.toString());
     setLongitude(defaultCoordinate.longitude.toString());
     setErrorMessage(null);
+    setShowVaultPicker(false);
     setIsSubmitting(false);
   }, [defaultCoordinate]);
 
@@ -360,7 +360,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
       lngNum > 180
     ) {
       setErrorMessage(
-        "Koordinat tidak valid. Pastikan latitude (-90 s/d 90) dan longitude (-180 s/d 180) diisi dengan benar.",
+        "Koordinat tidak valid. Pastikan latitude (-90 s/d 90) dan longitude (-180 s/d 180) diisi dengan benar."
       );
       return;
     }
@@ -380,7 +380,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
         },
         severity,
         mediaPath: selectedVaultFile || null,
-        isSimulation: false, // Menghasilkan data laporan nyata untuk Supabase
+        isSimulation: false,
       };
 
       const result = await onSubmit(payload);
@@ -411,11 +411,12 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     onClose,
   ]);
 
-  const modalWidth = Math.min(width - 32, LAYOUT_CONSTRAINTS.maxModalWidth);
-  const modalMaxHeight = height > 600 ? 640 : height - 48;
+  // Perhitungan layout responsif yang menjamin ScrollView tidak kolaps
+  const modalWidth = Math.min(width - 32, 460);
+  const modalHeight = Math.min(Math.max(height * 0.82, 520), 660);
 
-  const titleCharCountColor = title.length > 160 ? THEME.colors.danger : THEME.colors.textMutedDark;
-  const descCharCountColor = description.length > 2000 ? THEME.colors.danger : THEME.colors.textMutedDark;
+  const titleCharCountColor = title.length > 160 ? THEME.colors.danger : "#94A3B8";
+  const descCharCountColor = description.length > 2000 ? THEME.colors.danger : "#94A3B8";
 
   return (
     <Modal
@@ -427,173 +428,177 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
     >
       <View style={styles.backdrop}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.keyboardAvoid}
         >
-          <View style={[styles.card, { width: modalWidth, maxHeight: modalMaxHeight }]}>
-            {/* Modal Header */}
+          {/* Card Modal dengan Tinggi Eksplisit agar Anak flex:1 Tampil Sempurna */}
+          <View style={[styles.card, { width: modalWidth, height: modalHeight }]}>
+            {/* 1. Header Modal Tetap di Atas */}
             <View style={styles.header}>
-              <View>
+              <View style={styles.headerTitleBox}>
                 <Text style={styles.modalTitle}>Buat Laporan Insiden</Text>
-                <Text style={styles.modalSubtitle}>Kirim laporan kerusakan atau bahaya ke pangkalan data</Text>
+                <Text style={styles.modalSubtitle}>Laporkan kerusakan infrastruktur atau bahaya bencana</Text>
               </View>
-              <AnimatedPressable
+              <TouchableOpacity
                 style={styles.closeBtn}
                 onPress={handleClose}
                 disabled={isSubmitting}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"
-                accessibilityLabel="Tutup formulir pelaporan"
+                accessibilityLabel="Tutup formulir"
               >
                 <Text style={styles.closeBtnText}>✕</Text>
-              </AnimatedPressable>
+              </TouchableOpacity>
             </View>
 
-            {/* Scrollable Form Body */}
+            {/* 2. Isi Form yang Dapat Di-scroll Secara Mandiri */}
             <ScrollView
               style={styles.formScroll}
               contentContainerStyle={styles.formScrollContent}
               keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator={true}
+              nestedScrollEnabled={true}
             >
-              {/* Error Alert Box */}
+              {/* Banner Pesan Error */}
               {errorMessage && (
                 <View style={styles.errorBanner}>
-                  <Text style={styles.errorText}>⚠️ {errorMessage}</Text>
+                  <Text style={styles.errorText}>{errorMessage}</Text>
                 </View>
               )}
 
-              {/* Input: Judul Laporan */}
-              <View style={styles.inputGroup}>
+              {/* 1. Judul Laporan */}
+              <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.label}>
-                    Judul Laporan <Text style={styles.required}>*</Text>
+                  <Text style={styles.fieldLabel}>
+                    Judul Laporan <Text style={styles.requiredMark}>*</Text>
                   </Text>
-                  <Text style={[styles.charCount, { color: titleCharCountColor }]}>
+                  <Text style={[styles.counterText, { color: titleCharCountColor }]}>
                     {title.length}/160
                   </Text>
                 </View>
                 <TextInput
-                  style={[styles.input, title.length > 0 && !isTitleValid && styles.inputError]}
+                  style={[styles.textInput, title.length > 0 && !isTitleValid && styles.inputError]}
                   placeholder="Contoh: Tanggul Longsor di Dekat Jembatan"
-                  placeholderTextColor={THEME.colors.textMutedLight}
+                  placeholderTextColor="#94A3B8"
                   value={title}
                   onChangeText={setTitle}
                   maxLength={160}
                   editable={!isSubmitting}
                   accessibilityLabel="Judul laporan"
-                  accessibilityHint="Wajib diisi minimal 5 karakter"
                 />
                 {title.length > 0 && title.trim().length < 5 && (
-                  <Text style={styles.helperError}>Judul laporan minimal 5 karakter</Text>
+                  <Text style={styles.inlineError}>Judul laporan minimal 5 karakter</Text>
                 )}
               </View>
 
-              {/* Selector: Kategori Insiden */}
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Kategori Insiden</Text>
-                <View style={styles.chipsRow}>
+              {/* 2. Kategori Insiden (Segmented Chips Sederhana & Bersih) */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>Kategori Insiden</Text>
+                <View style={styles.categoryGrid}>
                   {CATEGORIES.map((cat) => {
                     const isSelected = category === cat.value;
                     return (
-                      <AnimatedPressable
+                      <TouchableOpacity
                         key={cat.value}
-                        style={[styles.chip, isSelected && styles.chipActive]}
+                        style={[styles.categoryChip, isSelected && styles.categoryChipActive]}
                         onPress={() => setCategory(cat.value)}
                         disabled={isSubmitting}
+                        activeOpacity={0.7}
                         accessibilityRole="button"
-                        accessibilityLabel={`Kategori ${cat.label}`}
+                        accessibilityLabel={cat.label}
                         accessibilityState={{ selected: isSelected }}
                       >
-                        <Text style={styles.chipIcon}>{cat.icon}</Text>
-                        <Text style={[styles.chipText, isSelected && styles.chipTextActive]}>
+                        <Text
+                          style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}
+                          numberOfLines={1}
+                        >
                           {cat.label}
                         </Text>
-                      </AnimatedPressable>
+                      </TouchableOpacity>
                     );
                   })}
                 </View>
               </View>
 
-              {/* Selector: Tingkat Keparahan */}
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Tingkat Keparahan</Text>
+              {/* 3. Tingkat Keparahan (Segmented Control 3 Bagian) */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>Tingkat Keparahan</Text>
                 <View style={styles.severityRow}>
                   {SEVERITIES.map((sev) => {
                     const isSelected = severity === sev.value;
                     return (
-                      <AnimatedPressable
+                      <TouchableOpacity
                         key={sev.value}
                         style={[
-                          styles.severityChip,
-                          isSelected && { backgroundColor: sev.color, borderColor: sev.color },
+                          styles.severitySegment,
+                          isSelected && { backgroundColor: sev.activeBg, borderColor: sev.color },
                         ]}
                         onPress={() => setSeverity(sev.value)}
                         disabled={isSubmitting}
+                        activeOpacity={0.7}
                         accessibilityRole="button"
-                        accessibilityLabel={`Keparahan ${sev.label}`}
+                        accessibilityLabel={sev.label}
                         accessibilityState={{ selected: isSelected }}
                       >
                         <Text
                           style={[
                             styles.severityText,
-                            isSelected && styles.severityTextActive,
-                            !isSelected && { color: sev.color },
+                            { color: isSelected ? sev.color : "#64748B" },
+                            isSelected && { fontWeight: "700" },
                           ]}
                         >
                           {sev.label}
                         </Text>
-                      </AnimatedPressable>
+                      </TouchableOpacity>
                     );
                   })}
                 </View>
               </View>
 
-              {/* Selector & Input: Titik Koordinat GPS Lokasi Insiden */}
-              <View style={styles.inputGroup}>
+              {/* 4. Lokasi & Koordinat GPS */}
+              <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.label}>
-                    Titik Koordinat Lokasi <Text style={styles.required}>*</Text>
+                  <Text style={styles.fieldLabel}>
+                    Titik Koordinat <Text style={styles.requiredMark}>*</Text>
                   </Text>
                   <TouchableOpacity
-                    style={[styles.gpsAutoBtn, isLocating && styles.gpsAutoBtnDisabled]}
+                    style={[styles.gpsActionBtn, isLocating && styles.gpsActionBtnDisabled]}
                     onPress={handleGetGPSLocation}
                     disabled={isLocating || isSubmitting}
                     activeOpacity={0.7}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                     accessibilityRole="button"
                     accessibilityLabel="Ambil koordinat GPS saat ini"
                   >
                     {isLocating ? (
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <View style={styles.locatingInline}>
                         <ActivityIndicator size="small" color="#2563EB" />
-                        <Text style={styles.gpsAutoBtnText}>Mencari GPS...</Text>
+                        <Text style={styles.gpsActionBtnText}>Mencari...</Text>
                       </View>
                     ) : (
-                      <Text style={styles.gpsAutoBtnText}>📍 Ambil GPS Saya</Text>
+                      <Text style={styles.gpsActionBtnText}>Ambil GPS</Text>
                     )}
                   </TouchableOpacity>
                 </View>
 
-                {/* Coordinate Inputs Row */}
-                <View style={styles.coordRow}>
+                {/* Input Koordinat Sejajar */}
+                <View style={styles.coordInputsRow}>
                   <View style={styles.coordCol}>
-                    <Text style={styles.coordLabel}>Latitude (Garis Lintang)</Text>
-                    <View style={styles.inputWithToggleRow}>
+                    <Text style={styles.coordSubLabel}>Latitude</Text>
+                    <View style={styles.latInputWrap}>
                       <TextInput
-                        style={[styles.coordInput, { flex: 1 }]}
+                        style={[styles.textInput, styles.coordInput, { flex: 1 }]}
                         value={latitude}
                         onChangeText={(val) => setLatitude(val.replace(",", "."))}
                         keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                         autoCapitalize="none"
                         autoCorrect={false}
                         placeholder="-7.9826"
-                        placeholderTextColor={THEME.colors.textMutedLight}
+                        placeholderTextColor="#94A3B8"
                         editable={!isSubmitting}
-                        accessibilityLabel="Nilai latitude koordinat"
                       />
                       <TouchableOpacity
-                        style={styles.negateBtn}
+                        style={styles.negateToggleBtn}
                         onPress={() => {
                           if (latitude.startsWith("-")) {
                             setLatitude(latitude.substring(1));
@@ -604,40 +609,38 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                           }
                         }}
                         hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                        accessibilityRole="button"
-                        accessibilityLabel="Ubah tanda minus atau plus latitude"
                       >
-                        <Text style={styles.negateBtnText}>±</Text>
+                        <Text style={styles.negateToggleText}>±</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
+
                   <View style={styles.coordCol}>
-                    <Text style={styles.coordLabel}>Longitude (Garis Bujur)</Text>
+                    <Text style={styles.coordSubLabel}>Longitude</Text>
                     <TextInput
-                      style={styles.coordInput}
+                      style={[styles.textInput, styles.coordInput]}
                       value={longitude}
                       onChangeText={(val) => setLongitude(val.replace(",", "."))}
                       keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                       autoCapitalize="none"
                       autoCorrect={false}
                       placeholder="112.6308"
-                      placeholderTextColor={THEME.colors.textMutedLight}
+                      placeholderTextColor="#94A3B8"
                       editable={!isSubmitting}
-                      accessibilityLabel="Nilai longitude koordinat"
                     />
                   </View>
                 </View>
 
-                {/* Quick Landmark Presets */}
-                <Text style={styles.presetHeading}>Titik Cepat Wilayah Malang:</Text>
-                <View style={styles.landmarkRow}>
+                {/* Pilihan Cepat Titik Wilayah */}
+                <View style={styles.quickLocationsRow}>
+                  <Text style={styles.quickLocationsHeading}>Titik Cepat:</Text>
                   {MALANG_LANDMARKS.map((lm) => {
                     const isSelected =
                       latitude === lm.lat.toString() && longitude === lm.lng.toString();
                     return (
                       <TouchableOpacity
                         key={lm.label}
-                        style={[styles.landmarkChip, isSelected && styles.landmarkChipActive]}
+                        style={[styles.quickLocChip, isSelected && styles.quickLocChipActive]}
                         onPress={() => {
                           setLatitude(lm.lat.toString());
                           setLongitude(lm.lng.toString());
@@ -645,10 +648,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                         activeOpacity={0.7}
                       >
                         <Text
-                          style={[
-                            styles.landmarkChipText,
-                            isSelected && styles.landmarkChipTextActive,
-                          ]}
+                          style={[styles.quickLocChipText, isSelected && styles.quickLocChipTextActive]}
                         >
                           {lm.label}
                         </Text>
@@ -658,13 +658,13 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                 </View>
               </View>
 
-              {/* Input: Deskripsi Rinci */}
-              <View style={styles.inputGroup}>
+              {/* 5. Deskripsi Laporan */}
+              <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.label}>
-                    Deskripsi Masalah <Text style={styles.required}>*</Text>
+                  <Text style={styles.fieldLabel}>
+                    Deskripsi Laporan <Text style={styles.requiredMark}>*</Text>
                   </Text>
-                  <Text style={[styles.charCount, { color: descCharCountColor }]}>
+                  <Text style={[styles.counterText, { color: descCharCountColor }]}>
                     {description.length}/2000
                   </Text>
                 </View>
@@ -673,76 +673,40 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                     styles.textArea,
                     description.length > 0 && !isDescriptionValid && styles.inputError,
                   ]}
-                  placeholder="Jelaskan kondisi kerusakan infrastruktur, dampak terhadap warga, atau perkiraan luas genangan..."
-                  placeholderTextColor={THEME.colors.textMutedLight}
+                  placeholder="Deskripsikan kondisi kerusakan atau dampak secara rinci..."
+                  placeholderTextColor="#94A3B8"
                   value={description}
                   onChangeText={setDescription}
                   multiline
-                  numberOfLines={4}
+                  numberOfLines={3}
                   maxLength={2000}
                   textAlignVertical="top"
                   editable={!isSubmitting}
-                  accessibilityLabel="Deskripsi masalah infrastruktur"
-                  accessibilityHint="Wajib diisi minimal 10 karakter"
+                  accessibilityLabel="Deskripsi laporan"
                 />
                 {description.length > 0 && description.trim().length < 10 && (
-                  <Text style={styles.helperError}>Deskripsi minimal 10 karakter</Text>
+                  <Text style={styles.inlineError}>Deskripsi minimal 10 karakter</Text>
                 )}
               </View>
 
-              {/* Selector: Lampiran Bukti dari Document Vault */}
-              <View style={styles.inputGroup}>
+              {/* 6. Lampiran Foto */}
+              <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
-                  <Text style={styles.label}>Tautkan Bukti dari Document Vault</Text>
-                  <Text style={styles.vaultBadgeText}>Scoped Storage</Text>
+                  <Text style={styles.fieldLabel}>Lampiran Foto</Text>
+                  <Text style={styles.optionalNote}>Opsional</Text>
                 </View>
 
-                {/* Quick Import Actions Langsung ke Vault */}
-                <TouchableOpacity
-                  style={styles.vaultCameraBtn}
-                  onPress={handleTakePhotoWithCamera}
-                  disabled={isImportingToVault || isSubmitting}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel="Ambil foto kamera langsung di lapangan"
-                >
-                  <Text style={styles.vaultCameraBtnText}>📸 Ambil Foto Kamera Langsung (Cegah Penipuan)</Text>
-                </TouchableOpacity>
-
-                <View style={styles.vaultActionRow}>
-                  <TouchableOpacity
-                    style={styles.vaultAddBtn}
-                    onPress={handlePickPhotoToVault}
-                    disabled={isImportingToVault || isSubmitting}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel="Ambil foto dari Galeri HP"
-                  >
-                    <Text style={styles.vaultAddBtnText}>🖼️ Galeri Foto HP</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.vaultAddBtnSecondary}
-                    onPress={handlePickDocToVault}
-                    disabled={isImportingToVault || isSubmitting}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityLabel="Pilih dokumen PDF ke Document Vault"
-                  >
-                    <Text style={styles.vaultAddBtnSecondaryText}>📄 Impor Dokumen (PDF)</Text>
-                  </TouchableOpacity>
-                </View>
-
+                {/* Status Import Sedang Berlangsung */}
                 {isImportingToVault && (
-                  <View style={styles.importingVaultIndicator}>
+                  <View style={styles.importingStatusBox}>
                     <ActivityIndicator size="small" color="#2563EB" />
-                    <Text style={styles.importingVaultText}>Menyimpan berkas ke Scoped Storage...</Text>
+                    <Text style={styles.importingStatusText}>Menyiapkan berkas foto...</Text>
                   </View>
                 )}
 
-                {/* Tampilan Lampiran Aktif yang Dipilih */}
-                {selectedVaultFile && (
-                  <View style={styles.attachedCard}>
+                {/* Tampilan Preview Foto yang Dipilih */}
+                {selectedVaultFile ? (
+                  <View style={styles.photoPreviewCard}>
                     {selectedVaultFileType === "photo" ||
                     selectedVaultFile.endsWith(".jpg") ||
                     selectedVaultFile.endsWith(".jpeg") ||
@@ -752,156 +716,152 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                         fallbackUri={null}
                         category={category}
                         compact
-                        style={styles.attachedThumbnail}
-                        accessibilityLabel={`Lampiran ${selectedVaultFileName || "Foto"}`}
+                        style={styles.previewImageThumb}
+                        accessibilityLabel="Pratinjau foto terpilih"
                       />
                     ) : (
-                      <View style={styles.attachedDocBox}>
-                        <Text style={styles.attachedDocIcon}>📄</Text>
+                      <View style={styles.previewDocPlaceholder}>
+                        <Text style={styles.previewDocText}>DOC</Text>
                       </View>
                     )}
-                    <View style={styles.attachedInfo}>
-                      <Text style={styles.attachedTitle} numberOfLines={1}>
-                        {selectedVaultFileName || "Berkas Terlampir"}
+                    <View style={styles.previewInfo}>
+                      <Text style={styles.previewFilename} numberOfLines={1}>
+                        {selectedVaultFileName || "Berkas Foto Terpilih"}
                       </Text>
-                      <Text style={styles.attachedSubtitle}>
-                        🔒 Bukti Asli Document Vault (Private Sandbox)
-                      </Text>
+                      <Text style={styles.previewStatus}>Siap diunggah ke server</Text>
                     </View>
                     <TouchableOpacity
-                      style={styles.attachedRemoveBtn}
+                      style={styles.removePhotoBtn}
                       onPress={() => {
                         setSelectedVaultFile(null);
                         setSelectedVaultFileName(null);
                         setSelectedVaultFileType(null);
                       }}
+                      disabled={isSubmitting}
                       activeOpacity={0.7}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       accessibilityRole="button"
-                      accessibilityLabel="Lepas lampiran berkas"
+                      accessibilityLabel="Hapus lampiran foto"
                     >
-                      <Text style={styles.attachedRemoveText}>✕ Lepas</Text>
+                      <Text style={styles.removePhotoBtnText}>Hapus</Text>
                     </TouchableOpacity>
-                  </View>
-                )}
-
-                {/* Pilih dari Berkas yang Sudah Ada di Vault */}
-                <Text style={styles.presetHeading}>Pilih dari Koleksi Vault Lokal:</Text>
-                {vaultFiles.length === 0 ? (
-                  <View style={styles.emptyVaultBox}>
-                    <Text style={styles.emptyVaultText}>
-                      Belum ada berkas di Brankas Dokumen. Gunakan tombol di atas untuk mengimpor foto atau dokumen inspeksi langsung dari perangkat.
-                    </Text>
                   </View>
                 ) : (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.vaultScrollContent}
-                  >
+                  /* Area Tombol Tambah Foto Sederhana */
+                  <View style={styles.photoActionsRow}>
                     <TouchableOpacity
-                      style={[
-                        styles.vaultChip,
-                        selectedVaultFile === null && styles.vaultChipActive,
-                      ]}
-                      onPress={() => {
-                        setSelectedVaultFile(null);
-                        setSelectedVaultFileName(null);
-                        setSelectedVaultFileType(null);
-                      }}
-                      activeOpacity={0.7}
+                      style={styles.photoBtn}
+                      onPress={handleTakePhotoWithCamera}
+                      disabled={isImportingToVault || isSubmitting}
+                      activeOpacity={0.75}
                       accessibilityRole="button"
-                      accessibilityLabel="Tanpa lampiran berkas"
+                      accessibilityLabel="Ambil foto dari kamera"
                     >
-                      <Text
-                        style={[
-                          styles.vaultChipText,
-                          selectedVaultFile === null && styles.vaultChipTextActive,
-                        ]}
-                      >
-                        Tanpa Bukti Lampiran
-                      </Text>
+                      <Text style={styles.photoBtnText}>Kamera</Text>
                     </TouchableOpacity>
 
-                    {vaultFiles.map((file) => {
-                      const cleanFileUri = normalizeLocalFileUri(file.localUri) || file.localUri;
-                      const isSelected =
-                        selectedVaultFile === file.localUri ||
-                        selectedVaultFile === cleanFileUri;
-                      const sizeMb = file.sizeBytes
-                        ? `(${(file.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`
-                        : "";
-                      const icon = file.category === "photo" ? "📷" : "📄";
-                      return (
-                        <TouchableOpacity
-                          key={file.id}
-                          style={[
-                            styles.vaultChip,
-                            isSelected && styles.vaultChipActive,
-                          ]}
-                          onPress={() => {
-                            if (isSelected) {
-                              setSelectedVaultFile(null);
-                              setSelectedVaultFileName(null);
-                              setSelectedVaultFileType(null);
-                            } else {
-                              setSelectedVaultFile(cleanFileUri);
-                              setSelectedVaultFileName(file.displayName);
-                              setSelectedVaultFileType(file.category);
-                            }
-                          }}
-                          activeOpacity={0.7}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Pilih lampiran ${file.displayName}`}
-                        >
-                          <Text
-                            style={[
-                              styles.vaultChipText,
-                              isSelected && styles.vaultChipTextActive,
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {icon} {file.displayName} {sizeMb}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
+                    <TouchableOpacity
+                      style={styles.photoBtn}
+                      onPress={handlePickPhotoToVault}
+                      disabled={isImportingToVault || isSubmitting}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Pilih foto dari galeri"
+                    >
+                      <Text style={styles.photoBtnText}>Galeri</Text>
+                    </TouchableOpacity>
+                  </View>
                 )}
-                <Text style={styles.vaultHelper}>
-                  🔒 Bukti fisik asli dari Scoped Storage privat perangkat Anda akan ditautkan sebagai lampiran resmi.
-                </Text>
+
+                {/* Akses Opsional ke Dokumen Lokal */}
+                {!selectedVaultFile && (
+                  <TouchableOpacity
+                    style={styles.vaultToggle}
+                    onPress={() => setShowVaultPicker((prev) => !prev)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.vaultToggleText}>
+                      {showVaultPicker ? "Tutup Pilihan Dokumen" : "Pilih dari Brankas Dokumen..."}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {/* Picker Brankas Dokumen */}
+                {showVaultPicker && !selectedVaultFile && (
+                  <View style={styles.vaultPickerContainer}>
+                    <TouchableOpacity
+                      style={styles.importDocAction}
+                      onPress={handlePickDocToVault}
+                      disabled={isImportingToVault || isSubmitting}
+                    >
+                      <Text style={styles.importDocActionText}>+ Impor Berkas PDF</Text>
+                    </TouchableOpacity>
+
+                    {vaultFiles.length === 0 ? (
+                      <Text style={styles.vaultEmptyLabel}>Belum ada berkas di brankas lokal.</Text>
+                    ) : (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.vaultChipsRow}
+                      >
+                        {vaultFiles.map((file) => {
+                          const cleanFileUri = normalizeLocalFileUri(file.localUri) || file.localUri;
+                          return (
+                            <TouchableOpacity
+                              key={file.id}
+                              style={styles.vaultDocChip}
+                              onPress={() => {
+                                setSelectedVaultFile(cleanFileUri);
+                                setSelectedVaultFileName(file.displayName);
+                                setSelectedVaultFileType(file.category);
+                                setShowVaultPicker(false);
+                              }}
+                              activeOpacity={0.7}
+                            >
+                              <Text style={styles.vaultDocChipText} numberOfLines={1}>
+                                {file.displayName}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    )}
+                  </View>
+                )}
               </View>
             </ScrollView>
 
-            {/* Modal Actions Footer */}
+            {/* 3. Sticky Footer Tetap di Bawah */}
             <View style={styles.footer}>
-              <AnimatedPressable
-                style={styles.cancelBtn}
+              <TouchableOpacity
+                style={styles.cancelButton}
                 onPress={handleClose}
                 disabled={isSubmitting}
+                activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Batal pelaporan"
+                accessibilityLabel="Batal"
               >
-                <Text style={styles.cancelBtnText}>Batal</Text>
-              </AnimatedPressable>
+                <Text style={styles.cancelButtonText}>Batal</Text>
+              </TouchableOpacity>
 
-              <AnimatedPressable
-                style={[styles.submitBtn, (!isFormValid || isSubmitting) && styles.submitBtnDisabled]}
+              <TouchableOpacity
+                style={[styles.submitButton, (!isFormValid || isSubmitting) && styles.submitButtonDisabled]}
                 onPress={handleSubmit}
                 disabled={!isFormValid || isSubmitting}
+                activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="Kirim laporan ke Supabase"
+                accessibilityLabel="Kirim Laporan"
               >
                 {isSubmitting ? (
-                  <View style={styles.submittingRow}>
+                  <View style={styles.submittingContainer}>
                     <ActivityIndicator size="small" color="#FFFFFF" />
-                    <Text style={styles.submitBtnText}>Mengirim...</Text>
+                    <Text style={styles.submitButtonText}>Mengirim...</Text>
                   </View>
                 ) : (
-                  <Text style={styles.submitBtnText}>🚀 Kirim Laporan</Text>
+                  <Text style={styles.submitButtonText}>Kirim Laporan</Text>
                 )}
-              </AnimatedPressable>
+              </TouchableOpacity>
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -913,7 +873,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
     justifyContent: "center",
     alignItems: "center",
     padding: 16,
@@ -925,68 +885,80 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 26,
-    padding: 20,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#F1F5F9",
+    borderColor: "#E2E8F0",
     shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.12,
-    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 16,
     elevation: 8,
+    flexDirection: "column",
+    overflow: "hidden",
   },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 12,
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 14,
     borderBottomWidth: 1,
     borderBottomColor: "#F1F5F9",
-    paddingBottom: 12,
+    backgroundColor: "#FFFFFF",
+  },
+  headerTitleBox: {
+    flex: 1,
+    paddingRight: 12,
   },
   modalTitle: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: THEME.colors.textDark,
+    fontSize: 16.5,
+    fontWeight: "700",
+    color: "#0F172A",
+    letterSpacing: -0.2,
   },
   modalSubtitle: {
-    fontSize: 11.5,
-    color: THEME.colors.textMutedDark,
+    fontSize: 12,
+    color: "#64748B",
     marginTop: 2,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: "#F1F5F9",
     alignItems: "center",
     justifyContent: "center",
   },
   closeBtnText: {
-    fontSize: 14,
+    fontSize: 12,
     color: "#475569",
     fontWeight: "700",
   },
   formScroll: {
-    flexGrow: 0,
+    flex: 1,
   },
   formScrollContent: {
-    paddingVertical: 6,
-    gap: 12,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 24,
+    gap: 14,
   },
   errorBanner: {
-    backgroundColor: THEME.colors.dangerBg,
+    backgroundColor: "#FEF2F2",
     borderColor: "#FECACA",
     borderWidth: 1,
-    borderRadius: THEME.radius.md,
-    padding: 10,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   errorText: {
-    color: THEME.colors.danger,
+    color: "#DC2626",
     fontSize: 12,
     fontWeight: "600",
+    lineHeight: 16,
   },
-  inputGroup: {
+  fieldGroup: {
     gap: 6,
   },
   labelRow: {
@@ -994,423 +966,366 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
   },
-  label: {
+  fieldLabel: {
     fontSize: 12.5,
-    fontWeight: "700",
-    color: THEME.colors.textDark,
+    fontWeight: "600",
+    color: "#0F172A",
   },
-  required: {
-    color: THEME.colors.danger,
+  requiredMark: {
+    color: "#DC2626",
   },
-  charCount: {
+  counterText: {
     fontSize: 11,
   },
-  input: {
+  optionalNote: {
+    fontSize: 11,
+    color: "#94A3B8",
+  },
+  textInput: {
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
-    borderColor: THEME.colors.surfaceBorderLight,
-    borderRadius: THEME.radius.md,
+    borderColor: "#E2E8F0",
+    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 13,
-    color: THEME.colors.textDark,
+    color: "#0F172A",
   },
   textArea: {
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
-    borderColor: THEME.colors.surfaceBorderLight,
-    borderRadius: THEME.radius.md,
+    borderColor: "#E2E8F0",
+    borderRadius: 8,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     fontSize: 13,
-    color: THEME.colors.textDark,
-    minHeight: 88,
+    color: "#0F172A",
+    minHeight: 76,
   },
   inputError: {
-    borderColor: THEME.colors.danger,
-    backgroundColor: THEME.colors.dangerBg,
+    borderColor: "#DC2626",
+    backgroundColor: "#FEF2F2",
   },
-  helperError: {
+  inlineError: {
     fontSize: 11,
-    color: THEME.colors.danger,
+    color: "#DC2626",
   },
-  chipsRow: {
+  categoryGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
   },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: THEME.radius.full,
+  categoryChip: {
+    flexBasis: "48%",
+    flexGrow: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#CBD5E1",
-    backgroundColor: "#FFFFFF",
-    minHeight: 34,
-    gap: 4,
+    borderColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  chipActive: {
-    backgroundColor: THEME.colors.primaryLight,
-    borderColor: THEME.colors.primary,
+  categoryChipActive: {
+    backgroundColor: "#EFF6FF",
+    borderColor: "#2563EB",
   },
-  chipIcon: {
-    fontSize: 13,
+  categoryChipText: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#475569",
   },
-  chipText: {
-    fontSize: 11.5,
-    fontWeight: "600",
-    color: "#334155",
-  },
-  chipTextActive: {
-    color: THEME.colors.primaryDark,
+  categoryChipTextActive: {
+    color: "#1D4ED8",
     fontWeight: "700",
   },
   severityRow: {
     flexDirection: "row",
     gap: 8,
   },
-  severityChip: {
+  severitySegment: {
     flex: 1,
     paddingVertical: 8,
-    borderRadius: THEME.radius.md,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#CBD5E1",
-    backgroundColor: "#FFFFFF",
+    borderColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 40,
   },
   severityText: {
     fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "500",
   },
-  severityTextActive: {
-    color: "#FFFFFF",
-  },
-  footer: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
-    paddingTop: 12,
-  },
-  cancelBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 22,
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cancelBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#475569",
-  },
-  submitBtn: {
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    borderRadius: 22,
-    backgroundColor: "#0F172A",
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  submitBtnDisabled: {
-    backgroundColor: "#94A3B8",
-    opacity: 0.7,
-  },
-  submitBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  submittingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  vaultBadgeText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: "#2563EB",
-    backgroundColor: "#EFF6FF",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-  },
-  emptyVaultBox: {
-    backgroundColor: "#F8FAFC",
-    borderRadius: 8,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  emptyVaultText: {
-    fontSize: 11,
-    color: "#64748B",
-    lineHeight: 16,
-  },
-  vaultScrollContent: {
-    gap: 8,
-    paddingVertical: 4,
-  },
-  vaultChip: {
+  gpsActionBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    backgroundColor: "#FFFFFF",
-    minHeight: 34,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  vaultChipActive: {
-    backgroundColor: "#EFF6FF",
-    borderColor: "#2563EB",
-  },
-  vaultChipText: {
-    fontSize: 11.5,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  vaultChipTextActive: {
-    color: "#1D4ED8",
-    fontWeight: "700",
-  },
-  vaultHelper: {
-    fontSize: 10.5,
-    color: "#64748B",
-    lineHeight: 15,
-  },
-  gpsAutoBtn: {
-    backgroundColor: "#EFF6FF",
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 3,
     borderRadius: 6,
-    minHeight: 28,
+    backgroundColor: "#EFF6FF",
+    borderWidth: 1,
+    borderColor: "#BFDBFE",
     alignItems: "center",
     justifyContent: "center",
   },
-  gpsAutoBtnDisabled: {
+  gpsActionBtnDisabled: {
     opacity: 0.6,
   },
-  gpsAutoBtnText: {
+  gpsActionBtnText: {
     fontSize: 11,
-    fontWeight: "700",
-    color: "#1D4ED8",
+    fontWeight: "600",
+    color: "#2563EB",
   },
-  coordRow: {
+  locatingInline: {
     flexDirection: "row",
-    gap: 10,
+    alignItems: "center",
+    gap: 4,
+  },
+  coordInputsRow: {
+    flexDirection: "row",
+    gap: 8,
   },
   coordCol: {
     flex: 1,
-    gap: 4,
+    gap: 3,
   },
-  coordLabel: {
-    fontSize: 11,
-    fontWeight: "600",
+  coordSubLabel: {
+    fontSize: 10.5,
     color: "#64748B",
   },
   coordInput: {
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: THEME.colors.surfaceBorderLight,
-    borderRadius: THEME.radius.md,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 12.5,
-    color: THEME.colors.textDark,
+    paddingVertical: 7,
+    fontSize: 12,
   },
-  inputWithToggleRow: {
+  latInputWrap: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
   },
-  negateBtn: {
+  negateToggleBtn: {
     backgroundColor: "#F1F5F9",
     borderWidth: 1,
     borderColor: "#CBD5E1",
-    borderRadius: THEME.radius.md,
+    borderRadius: 8,
     paddingHorizontal: 8,
-    paddingVertical: 8,
+    paddingVertical: 7,
     alignItems: "center",
     justifyContent: "center",
   },
-  negateBtnText: {
-    fontSize: 13,
+  negateToggleText: {
+    fontSize: 12,
     fontWeight: "700",
-    color: "#334155",
+    color: "#475569",
   },
-  presetHeading: {
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 4,
-  },
-  landmarkRow: {
+  quickLocationsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
+    alignItems: "center",
     gap: 6,
+    marginTop: 2,
   },
-  landmarkChip: {
+  quickLocationsHeading: {
+    fontSize: 10.5,
+    color: "#64748B",
+  },
+  quickLocChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
     backgroundColor: "#F1F5F9",
     borderWidth: 1,
-    borderColor: "#CBD5E1",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+    borderColor: "#E2E8F0",
   },
-  landmarkChipActive: {
+  quickLocChipActive: {
     backgroundColor: "#EFF6FF",
     borderColor: "#2563EB",
   },
-  landmarkChipText: {
-    fontSize: 11,
+  quickLocChipText: {
+    fontSize: 10.5,
     color: "#475569",
+  },
+  quickLocChipTextActive: {
+    color: "#1D4ED8",
     fontWeight: "600",
   },
-  landmarkChipTextActive: {
-    color: "#1D4ED8",
-    fontWeight: "700",
+  photoActionsRow: {
+    flexDirection: "row",
+    gap: 8,
   },
-  vaultCameraBtn: {
-    backgroundColor: "#15803D",
-    borderWidth: 1,
-    borderColor: "#166534",
+  photoBtn: {
+    flex: 1,
     paddingVertical: 9,
     paddingHorizontal: 12,
     borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 8,
-  },
-  vaultCameraBtnText: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: "#FFFFFF",
-  },
-  vaultActionRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 8,
-  },
-  vaultAddBtn: {
-    flex: 1,
-    backgroundColor: "#EFF6FF",
-    borderWidth: 1,
-    borderColor: "#93C5FD",
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  vaultAddBtnText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#1D4ED8",
-  },
-  vaultAddBtnSecondary: {
-    flex: 1,
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
     borderColor: "#CBD5E1",
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
-  vaultAddBtnSecondaryText: {
-    fontSize: 11,
-    fontWeight: "700",
+  photoBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
     color: "#334155",
   },
-  importingVaultIndicator: {
+  importingStatusBox: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingVertical: 4,
-    marginBottom: 6,
+    gap: 6,
+    paddingVertical: 2,
   },
-  importingVaultText: {
+  importingStatusText: {
     fontSize: 11,
     color: "#2563EB",
-    fontWeight: "600",
   },
-  attachedCard: {
+  photoPreviewCard: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F0FDF4",
+    backgroundColor: "#F8FAFC",
     borderWidth: 1,
-    borderColor: "#86EFAC",
-    borderRadius: 10,
+    borderColor: "#E2E8F0",
+    borderRadius: 8,
     padding: 8,
-    marginBottom: 10,
+    gap: 10,
   },
-  attachedThumbnail: {
-    width: 48,
-    height: 48,
+  previewImageThumb: {
+    width: 44,
+    height: 44,
     borderRadius: 6,
     backgroundColor: "#E2E8F0",
-    marginRight: 10,
   },
-  attachedDocBox: {
-    width: 48,
-    height: 48,
+  previewDocPlaceholder: {
+    width: 44,
+    height: 44,
     borderRadius: 6,
-    backgroundColor: "#DCFCE7",
+    backgroundColor: "#E2E8F0",
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 10,
   },
-  attachedDocIcon: {
-    fontSize: 22,
+  previewDocText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#475569",
   },
-  attachedInfo: {
+  previewInfo: {
     flex: 1,
   },
-  attachedTitle: {
+  previewFilename: {
     fontSize: 12,
-    fontWeight: "700",
-    color: "#166534",
-    marginBottom: 2,
-  },
-  attachedSubtitle: {
-    fontSize: 10,
-    color: "#15803D",
     fontWeight: "600",
+    color: "#0F172A",
   },
-  attachedRemoveBtn: {
+  previewStatus: {
+    fontSize: 10.5,
+    color: "#059669",
+    marginTop: 2,
+  },
+  removePhotoBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  removePhotoBtnText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: "#DC2626",
+  },
+  vaultToggle: {
+    alignSelf: "flex-start",
+    marginTop: 2,
+  },
+  vaultToggleText: {
+    fontSize: 11,
+    color: "#2563EB",
+  },
+  vaultPickerContainer: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 8,
+    padding: 8,
+    gap: 6,
+  },
+  importDocAction: {
+    alignSelf: "flex-start",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
-    backgroundColor: "#FEF2F2",
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#FECACA",
+    borderColor: "#CBD5E1",
   },
-  attachedRemoveText: {
+  importDocActionText: {
     fontSize: 11,
-    fontWeight: "700",
-    color: "#DC2626",
+    fontWeight: "500",
+    color: "#334155",
+  },
+  vaultEmptyLabel: {
+    fontSize: 10.5,
+    color: "#64748B",
+    fontStyle: "italic",
+  },
+  vaultChipsRow: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  vaultDocChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+  },
+  vaultDocChipText: {
+    fontSize: 10.5,
+    color: "#334155",
+  },
+  footer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 16,
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+    backgroundColor: "#FFFFFF",
+  },
+  cancelButton: {
+    flex: 1,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelButtonText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#475569",
+  },
+  submitButton: {
+    flex: 1.5,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#2563EB",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  submitButtonDisabled: {
+    backgroundColor: "#94A3B8",
+    opacity: 0.6,
+  },
+  submitButtonText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#FFFFFF",
+  },
+  submittingContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
 });

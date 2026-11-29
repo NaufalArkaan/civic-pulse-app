@@ -3,21 +3,23 @@
  * Screen: Map Screen (Interactive Mapping Engine & LBS Integration)
  * Role: Anggota 1 (System Architect) & Anggota 2 (Lead Frontend & Performance Specialist)
  *
- * Integrasi Kolaboratif Milestone 1:
- * - Arsitektur, Types & Kontrak: Anggota 1 (Naufal)
- * - Komponen UI, Interaktivitas, Safe Area & Performa: Anggota 2 (Syahril)
- * - LBS Hook, Watcher & Formulasi Haversine: Anggota 3 (Robi)
+ * Desain Bersih, Minimalis & Mengacu pada Screenshot Referensi:
+ * - Peta layar penuh yang bersih tanpa POI komersial yang mengganggu.
+ * - Floating top navigation bar (Real-Time Feed biru & Document Vault netral) bebas emoji.
+ * - MapControls terpadu: Segmented control (5m, 20m, 50m) dan tombol "Lokasi Saya" mandiri.
+ * - Floating SelectedReportCard melayang anggun tepat di atas FloatingNavBar tanpa menutupi navigasi.
+ * - FloatingNavBar selalu terlihat di bagian bawah layar dengan penyesuaian safe area.
  */
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { StyleSheet, View, Text } from "react-native";
+import { StyleSheet, View, Text, TouchableOpacity, Alert, Linking } from "react-native";
 import MapView from "react-native-maps";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 
 import { TrackingMode } from "../types/location";
-import { CivicReport } from "../types/report";
+import { CivicReport, Report } from "../types/report";
 import { useLocationTracking } from "../hooks/useLocationTracking";
 import { haversineDistance } from "../utils/haversine";
 import { formatDistance } from "../utils/formatDistance";
@@ -30,9 +32,11 @@ import {
   LocationStatusBanner,
   SelectedReportCard,
 } from "../components/map";
+import { ReportCreateModal } from "../components/reports";
 import { reportSearchService } from "../services/reports/reportSearchService";
+import { reportRepository } from "../services/reports/reportRepository";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
-import { AnimatedPressable, FloatingNavBar } from "../components/common";
+import { FloatingNavBar } from "../components/common";
 
 export default function MapScreen() {
   const router = useRouter();
@@ -40,7 +44,7 @@ export default function MapScreen() {
   const mapRef = useRef<MapView>(null);
   const { centeredContainerStyle } = useResponsiveLayout();
 
-  // Sumber data domain terpadu untuk marker peta (tersinkronisasi dengan feed real-time Supabase & SQLite)
+  // Sumber data terpadu untuk marker peta
   const [mapReports, setMapReports] = useState<CivicReport[]>(() => {
     const cached = reportSearchService.getSnapshot().reports;
     return cached && cached.length > 0 ? cached : [];
@@ -51,7 +55,6 @@ export default function MapScreen() {
       setMapReports(state.reports || []);
     });
 
-    // Pemicu pemuatan awal jika pangkalan data belum tersinkronisasi
     if (reportSearchService.getSnapshot().reports.length === 0) {
       reportSearchService.refresh();
     }
@@ -59,13 +62,27 @@ export default function MapScreen() {
     return () => sub.unsubscribe();
   }, []);
 
-  // Mode interval adaptif (low: 50m, balanced: 20m, high: 5m)
+  // Mode interval adaptif (high: 5m, balanced: 20m, low: 50m)
   const [trackingMode, setTrackingMode] = useState<TrackingMode>(DEFAULT_TRACKING_MODE);
 
-  // Laporan yang sedang dipilih untuk melihat detail & jarak Haversine
+  // Laporan yang sedang dipilih pada peta
   const [selectedReport, setSelectedReport] = useState<CivicReport | null>(null);
 
-  // Hook LBS: Mengelola lifecycle lokasi, permission foreground, watcher & error
+  // State untuk Modal Buat Laporan Langsung dari Peta
+  const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(false);
+
+  const handleCreateReport = useCallback(
+    async (newReport: Omit<Report, "id" | "createdAt" | "updatedAt">) => {
+      const res = await reportRepository.createReport(newReport);
+      if (res.success) {
+        reportSearchService.refresh();
+      }
+      return res;
+    },
+    []
+  );
+
+  // Hook LBS: Mengelola status lokasi perangkat & watcher
   const {
     location: userLocation,
     accuracy: userAccuracy,
@@ -78,8 +95,6 @@ export default function MapScreen() {
     mode: trackingMode,
   });
 
-  // Flag proteksi: kamera hanya auto-center SEKALI saat GPS pertama kali terkunci
-  // untuk mencegah gangguan saat pengguna sedang melakukan pan/zoom bebas di peta
   const hasAutoCenteredRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -97,9 +112,6 @@ export default function MapScreen() {
     }
   }, [userLocation]);
 
-  /**
-   * Recenter manual via tombol "Lokasi Saya"
-   */
   const handleRecenter = useCallback(() => {
     if (userLocation && mapRef.current) {
       mapRef.current.animateToRegion(
@@ -116,23 +128,14 @@ export default function MapScreen() {
     }
   }, [userLocation, refreshLocation]);
 
-  /**
-   * Handler pemilihan marker laporan simulasi
-   */
   const handleSelectReport = useCallback((report: CivicReport) => {
     setSelectedReport(report);
   }, []);
 
-  /**
-   * Handler penekanan area kosong pada peta untuk menutup kartu
-   */
   const handleMapPress = useCallback(() => {
     setSelectedReport(null);
   }, []);
 
-  /**
-   * Handler pemusatan kamera ke marker laporan yang sedang aktif
-   */
   const handleFocusReport = useCallback((report: CivicReport) => {
     mapRef.current?.animateToRegion(
       {
@@ -145,10 +148,6 @@ export default function MapScreen() {
     );
   }, []);
 
-  /**
-   * Kalkulasi jarak garis lurus Haversine dari lokasi pengguna ke laporan terpilih.
-   * Dimemoize untuk menghindari perhitungan ulang selama koordinat stabil.
-   */
   const formattedDistance = useMemo(() => {
     if (!selectedReport || !userLocation) {
       return "Menunggu lokasi";
@@ -157,13 +156,35 @@ export default function MapScreen() {
     return formatDistance(distanceMeters);
   }, [userLocation, selectedReport]);
 
+  const handleOpenSettings = useCallback(() => {
+    Alert.alert(
+      "Pengaturan Peta & Sensor",
+      `Mode pembaruan interval GPS saat ini: ${
+        trackingMode === "high"
+          ? "5m (Akurasi Tinggi)"
+          : trackingMode === "balanced"
+          ? "20m (Seimbang)"
+          : "50m (Hemat Daya)"
+      }.\n\nAnda dapat menyesuaikan izin lokasi atau preferensi GPS melalui pengaturan perangkat.`,
+      [
+        { text: "Tutup", style: "cancel" },
+        {
+          text: "Buka Pengaturan",
+          onPress: () => {
+            Linking.openSettings().catch(() => {});
+          },
+        },
+      ]
+    );
+  }, [trackingMode]);
+
   const topInsetPadding = Math.max(insets.top, 12);
 
   return (
     <View style={styles.container}>
       <StatusBar style="dark" />
 
-      {/* Peta Interaktif & Custom Markers (Lapisan Dasar) */}
+      {/* 1. Peta Interaktif Layar Penuh (Clean Background View) */}
       <CivicMap
         mapRef={mapRef}
         region={DEFAULT_FALLBACK_REGION}
@@ -176,40 +197,21 @@ export default function MapScreen() {
         onMapPress={handleMapPress}
       />
 
-      {/* Top Floating Overlay: Kontrol Peta & Banner Status */}
+      {/* 2. Top Floating Kontrol Peta (Tanpa Tombol Redundan) */}
       <View
         style={[styles.topOverlayContainer, { paddingTop: topInsetPadding }, centeredContainerStyle]}
         pointerEvents="box-none"
       >
-        <View style={styles.topActionRow} pointerEvents="box-none">
-          <AnimatedPressable
-            style={styles.reportsPillButton}
-            onPress={() => router.push("/reports" as any)}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Daftar Laporan dan Pencarian Real-Time"
-          >
-            <Text style={styles.reportsPillIcon}>⚡</Text>
-            <Text style={styles.reportsPillText}>Real-Time Feed</Text>
-          </AnimatedPressable>
-
-          <AnimatedPressable
-            style={styles.vaultPillButton}
-            onPress={() => router.push("/vault" as any)}
-            accessibilityRole="button"
-            accessibilityLabel="Buka Document Vault dan Secure Storage"
-          >
-            <Text style={styles.vaultPillIcon}>🔐</Text>
-            <Text style={styles.vaultPillText}>Document Vault</Text>
-          </AnimatedPressable>
-        </View>
-
+        {/* Unified Map Controls: Segmented Interval, Lokasi Saya & Pengaturan */}
         <MapControls
           mode={trackingMode}
           onModeChange={setTrackingMode}
           onRecenter={handleRecenter}
           isRecenterDisabled={!userLocation && locationStatus === "loading"}
+          onOpenSettings={handleOpenSettings}
         />
 
+        {/* Status Sensor Lokasi */}
         <LocationStatusBanner
           status={locationStatus}
           error={locationError}
@@ -218,8 +220,8 @@ export default function MapScreen() {
         />
       </View>
 
-      {/* Bottom Floating Card: Detail Laporan Terpilih & Jarak Haversine */}
-      {selectedReport ? (
+      {/* 3. Floating Selected Report Card (Tampil di atas FloatingNavBar saat marker dipilih) */}
+      {selectedReport && (
         <SelectedReportCard
           report={selectedReport}
           userLocation={userLocation}
@@ -228,9 +230,32 @@ export default function MapScreen() {
           onFocusReport={handleFocusReport}
           insets={insets}
         />
-      ) : (
-        <FloatingNavBar currentTab="map" />
       )}
+
+      {/* 4. Floating Action Button (FAB): Buat Laporan di Peta */}
+      {!selectedReport && (
+        <TouchableOpacity
+          style={[styles.mapFabButton, { bottom: Math.max(insets.bottom, 12) + 72 }]}
+          onPress={() => setIsCreateModalVisible(true)}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Buat Laporan Baru"
+        >
+          <Text style={styles.mapFabIcon}>+</Text>
+          <Text style={styles.mapFabText}>Buat Laporan</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* 5. Modal Form Buat Laporan */}
+      <ReportCreateModal
+        visible={isCreateModalVisible}
+        onClose={() => setIsCreateModalVisible(false)}
+        onSubmit={handleCreateReport}
+        defaultCoordinate={userLocation || undefined}
+      />
+
+      {/* 6. Floating Bottom Navigation Bar (Selalu Tampil Menemani Peta) */}
+      <FloatingNavBar currentTab="map" />
     </View>
   );
 }
@@ -246,59 +271,32 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
   },
-  topActionRow: {
-    paddingHorizontal: 16,
-    marginBottom: 8,
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 8,
-  },
-  reportsPillButton: {
+  mapFabButton: {
+    position: "absolute",
+    right: 18,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#2563EB",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 22,
+    borderRadius: 24,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    gap: 6,
     shadowColor: "#2563EB",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: "#3B82F6",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 6,
+    zIndex: 998,
   },
-  reportsPillIcon: {
-    fontSize: 13,
-    marginRight: 6,
-  },
-  reportsPillText: {
+  mapFabIcon: {
     color: "#FFFFFF",
-    fontSize: 12.5,
-    fontWeight: "700",
+    fontSize: 18,
+    fontWeight: "800",
+    marginTop: -1,
   },
-  vaultPillButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#0F172A",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 22,
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-  },
-  vaultPillIcon: {
-    fontSize: 13,
-    marginRight: 6,
-  },
-  vaultPillText: {
+  mapFabText: {
     color: "#FFFFFF",
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: "700",
   },
 });

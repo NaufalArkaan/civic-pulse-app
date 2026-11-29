@@ -88,10 +88,7 @@ export const CivicImage = memo(function CivicImage({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [useVisualFallback, setUseVisualFallback] = useState<boolean>(false);
 
-  const defaultCategoryFallback =
-    fallbackUri !== undefined
-      ? fallbackUri
-      : DISASTER_CATEGORY_PHOTOS[category] || DISASTER_CATEGORY_PHOTOS["road-damage"];
+  const explicitFallbackUri = fallbackUri && fallbackUri.trim().length > 0 ? fallbackUri : null;
 
   useEffect(() => {
     let isMounted = true;
@@ -101,8 +98,8 @@ export const CivicImage = memo(function CivicImage({
     async function resolveSource() {
       if (!uri) {
         if (isMounted) {
-          if (defaultCategoryFallback) {
-            setResolvedUri(defaultCategoryFallback);
+          if (explicitFallbackUri) {
+            setResolvedUri(explicitFallbackUri);
           } else {
             setResolvedUri(null);
             setUseVisualFallback(true);
@@ -124,9 +121,10 @@ export const CivicImage = memo(function CivicImage({
           return;
         }
 
-        // Jika berkas lokal sudah dihapus atau tidak ada di perangkat ini, gunakan fallback kategori
-        if (defaultCategoryFallback) {
-          setResolvedUri(defaultCategoryFallback);
+        // Jika berkas lokal tidak ada di perangkat ini (misal path dari perangkat lain),
+        // tampilkan placeholder visual yang jujur dan bersih, BUKAN foto stok dari laporan lain.
+        if (explicitFallbackUri) {
+          setResolvedUri(explicitFallbackUri);
         } else {
           setResolvedUri(null);
           setUseVisualFallback(true);
@@ -146,15 +144,12 @@ export const CivicImage = memo(function CivicImage({
     return () => {
       isMounted = false;
     };
-  }, [uri, defaultCategoryFallback]);
+  }, [uri, explicitFallbackUri]);
 
   const handleImageError = () => {
-    // Jika URI utama gagal dan masih ada fallback kategori yang belum dicoba
-    if (
-      defaultCategoryFallback &&
-      resolvedUri !== defaultCategoryFallback
-    ) {
-      setResolvedUri(defaultCategoryFallback);
+    // Jika URI utama gagal dan ada fallback eksplisit yang belum dicoba
+    if (explicitFallbackUri && resolvedUri !== explicitFallbackUri) {
+      setResolvedUri(explicitFallbackUri);
       return;
     }
     setIsLoading(false);
@@ -212,7 +207,7 @@ export const CivicImage = memo(function CivicImage({
           {displayTitle}
         </Text>
         <Text style={styles.fullFallbackSub}>
-          📸 Visual Dokumentasi Mitigasi (SDG 11)
+          📸 Tidak Ada Lampiran Foto
         </Text>
       </View>
     );

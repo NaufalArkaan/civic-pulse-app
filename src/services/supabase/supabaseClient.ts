@@ -136,14 +136,19 @@ export class SupabaseRestClient {
             rawMediaPath.startsWith("content:") ||
             rawMediaPath.startsWith("data:")
           ) {
-            // URL lengkap atau URI lokal — gunakan apa adanya
+            // URL lengkap, data URI base64, atau URI lokal
             resolvedMediaPath = rawMediaPath;
           } else if (rawMediaPath.startsWith("reports/")) {
             // Object key Supabase Storage yang valid — konstruksi public URL
             resolvedMediaPath = `${this.baseUrl}/storage/v1/object/public/civic-reports-media/${rawMediaPath}`;
+          } else if (rawMediaPath.startsWith("civic-reports-media/")) {
+            // Path diawali nama bucket
+            resolvedMediaPath = `${this.baseUrl}/storage/v1/object/public/${rawMediaPath}`;
+          } else if (/\.(jpg|jpeg|png|webp|heic|heif)$/i.test(rawMediaPath) && !rawMediaPath.includes("/")) {
+            // Filename gambar langsung tanpa prefix folder
+            resolvedMediaPath = `${this.baseUrl}/storage/v1/object/public/civic-reports-media/reports/${rawMediaPath}`;
           } else {
-            // Path tidak dikenali (misalnya filename lama dari data sebelumnya) — jadikan null
-            // agar CivicImage menampilkan placeholder kategori yang benar, bukan URL Storage yang salah
+            // Path tidak dikenali — jadikan null agar komponen merender placeholder jujur
             resolvedMediaPath = null;
           }
         }

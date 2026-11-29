@@ -28,32 +28,32 @@ export const LocationStatusBanner = memo(function LocationStatusBanner({
   let bannerStyle = styles.infoBanner;
   let textStyle = styles.infoText;
   let message = "";
-  let icon = "ℹ️";
+  let indicatorColor = "#2563EB";
   let showRetry = false;
 
   switch (status) {
     case "requesting-permission":
       message = "Meminta izin akses lokasi foreground perangkat...";
-      icon = "🔒";
+      indicatorColor = "#2563EB";
       break;
     case "loading":
       message = "Menghubungkan ke sensor GPS & mencari sinyal posisi...";
-      icon = "📡";
+      indicatorColor = "#2563EB";
       break;
     case "permission-denied":
       bannerStyle = styles.warningBanner;
       textStyle = styles.warningText;
       message =
         error ||
-        "Izin lokasi ditolak. Peta tetap dapat digunakan untuk meninjau titik laporan simulasi.";
-      icon = "⚠️";
+        "Izin lokasi ditolak. Peta tetap dapat digunakan untuk meninjau titik laporan.";
+      indicatorColor = "#D97706";
       showRetry = true;
       break;
     case "error":
       bannerStyle = styles.errorBanner;
       textStyle = styles.errorText;
       message = error || "Gagal memperoleh sinyal GPS dari perangkat Anda.";
-      icon = "❌";
+      indicatorColor = "#DC2626";
       showRetry = true;
       break;
     case "idle":
@@ -68,7 +68,7 @@ export const LocationStatusBanner = memo(function LocationStatusBanner({
       accessibilityLiveRegion="polite"
     >
       <View style={styles.contentRow}>
-        <Text style={styles.statusIcon}>{icon}</Text>
+        <View style={[styles.statusDot, { backgroundColor: indicatorColor }]} />
         <Text style={[styles.text, textStyle]}>{message}</Text>
       </View>
 
@@ -110,8 +110,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginRight: 8,
   },
-  statusIcon: {
-    fontSize: 14,
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     marginRight: 8,
   },
   infoBanner: {

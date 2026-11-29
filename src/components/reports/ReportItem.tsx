@@ -153,7 +153,6 @@ export const ReportItem = memo(
           <View style={styles.topRow}>
             <View style={styles.badgeGroup}>
               <View style={styles.categoryPill}>
-                <Text style={styles.categoryIcon}>{icon}</Text>
                 <Text style={styles.categoryName}>{categoryName}</Text>
               </View>
 

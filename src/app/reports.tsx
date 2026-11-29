@@ -20,6 +20,7 @@ import {
   Platform,
   KeyboardAvoidingView,
   Alert,
+  TouchableOpacity,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -320,23 +321,24 @@ export default function ReportsScreen() {
         keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
       >
         <View style={[styles.contentWrapper, centeredContainerStyle]}>
-          {/* Top Header Bar — minimalis, hanya judul dan tombol kembali ke peta */}
+          {/* Top Header Bar — Bersih, judul Laporan & tombol utama Buat Laporan */}
           <View style={styles.header}>
             <View style={styles.topRow}>
-              <AnimatedPressable
-                style={styles.backButton}
-                onPress={handleBackToMap}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityRole="button"
-                accessibilityLabel="Kembali ke peta interaktif"
-              >
-                <Text style={styles.backButtonText}>← Peta</Text>
-              </AnimatedPressable>
-
               <View style={styles.titleContainer}>
-                <Text style={styles.title}>Laporan & Mitigasi</Text>
-                <Text style={styles.subtitle}>Real-Time Feed</Text>
+                <Text style={styles.title}>Laporan</Text>
+                <Text style={styles.subtitle}>Pantau laporan di sekitarmu.</Text>
               </View>
+
+              <TouchableOpacity
+                style={styles.createReportHeaderBtn}
+                onPress={() => setIsCreateModalVisible(true)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Buat Laporan Baru"
+              >
+                <Text style={styles.createReportHeaderBtnIcon}>+</Text>
+                <Text style={styles.createReportHeaderBtnText}>Buat Laporan</Text>
+              </TouchableOpacity>
             </View>
           </View>
 
@@ -361,13 +363,8 @@ export default function ReportsScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      {/* Floating Pill Bottom Navigation (Sesuai Desain Referensi) */}
-      <FloatingNavBar
-        currentTab="reports"
-        onPressAction={() => setIsCreateModalVisible(true)}
-        actionLabel="+ Lapor"
-        actionIcon="⚡"
-      />
+      {/* Floating Pill Bottom Navigation (4 Tab) */}
+      <FloatingNavBar currentTab="reports" />
 
       {/* Detail Modal Pop-up */}
       <Modal
@@ -542,17 +539,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  backButton: {
-    minHeight: 38,
-    paddingHorizontal: 12,
-    backgroundColor: "#F1F5F9",
-    borderRadius: 19,
-    marginRight: 10,
+  createReportHeaderBtn: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    backgroundColor: "#2563EB",
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 5,
+    shadowColor: "#2563EB",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
-  backButtonText: {
-    color: "#334155",
+  createReportHeaderBtnIcon: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "700",
+    marginTop: -1,
+  },
+  createReportHeaderBtnText: {
+    color: "#FFFFFF",
     fontSize: 12.5,
     fontWeight: "700",
   },

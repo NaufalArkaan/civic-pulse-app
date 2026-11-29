@@ -15,7 +15,7 @@ import type { ReportStatus } from "../types/report";
 export const SUPABASE_QUERY_LIMITS = {
   DEFAULT_LIMIT: 50,
   MAX_LIMIT: 100,
-  REQUEST_TIMEOUT_MS: 8000,
+  REQUEST_TIMEOUT_MS: 15000,
 } as const;
 
 export type UserRole = "citizen_reporter" | "field_officer" | "coordinator_admin";

@@ -1,25 +1,22 @@
 /**
- * Civic Pulse - Pertemuan 10–13
- * Component: VaultFileItem
+ * Civic Pulse - Modul Dokumen
+ * Component: VaultFileItem (Kartu Item Berkas Minimalis)
  * Role: Anggota 2 (Lead Frontend & Performance Specialist)
- *
- * Performance, Ergonomics & Accessibility:
- * - Menggunakan `React.memo` untuk mencegah rerender saat item lain dalam list berubah.
- * - Menggunakan `CivicImage` (Base64 Scoped Storage resolver) agar thumbnail foto lokal selalu tampil tajam.
- * - Badge dilengkapi `numberOfLines={1}` dan `flexShrink: 0` agar teks tidak pernah terpotong pada Android.
  */
 
 import React, { memo } from "react";
-import { StyleSheet, Text, View, Alert } from "react-native";
-import { VaultFileItemProps } from "../../types/components";
-import { AnimatedPressable } from "../common/AnimatedPressable";
+import { StyleSheet, Text, View, Alert, TouchableOpacity } from "react-native";
+import { VaultFile } from "../../types/vault";
 import { CivicImage } from "../common/CivicImage";
+
+interface VaultFileItemProps {
+  item: VaultFile;
+  onOpen: (file: VaultFile) => void;
+  onDelete: (id: string) => void;
+}
 
 export const VaultFileItem = memo(
   function VaultFileItem({ item, onOpen, onDelete }: VaultFileItemProps) {
-    const icon =
-      item.category === "photo" ? "📷" : item.category === "document" ? "📄" : "📁";
-
     const formattedSize = item.sizeBytes
       ? item.sizeBytes < 1024 * 1024
         ? `${(item.sizeBytes / 1024).toFixed(1)} KB`
@@ -29,15 +26,14 @@ export const VaultFileItem = memo(
     const formattedDate = new Date(item.createdAt).toLocaleDateString("id-ID", {
       day: "numeric",
       month: "short",
-      year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
     });
 
     function handleDeletePress() {
       Alert.alert(
-        "Hapus Berkas dari Vault",
-        `Apakah Anda yakin ingin menghapus "${item.displayName}" dari Document Vault lokal? Berkas fisik akan dihapus dari penyimpanan privat.`,
+        "Hapus Berkas",
+        `Apakah Anda yakin ingin menghapus "${item.displayName}" dari dokumen tersimpan? Tindakan ini tidak dapat dibatalkan.`,
         [
           { text: "Batal", style: "cancel" },
           {
@@ -51,80 +47,70 @@ export const VaultFileItem = memo(
 
     const a11yLabel = `Berkas ${item.displayName}, kategori ${
       item.category === "photo" ? "Foto" : "Dokumen"
-    }, ukuran ${formattedSize}, tanggal ${formattedDate}.${
-      item.isMissing ? " Peringatan: Berkas fisik hilang." : ""
-    }`;
+    }, ukuran ${formattedSize}, tanggal ${formattedDate}`;
 
     return (
-      <AnimatedPressable
-        style={[styles.container, item.isMissing && styles.containerMissing]}
-        onPress={() => onOpen(item)}
-        accessibilityRole="button"
-        accessibilityLabel={a11yLabel}
-        accessibilityHint="Ketuk untuk melihat rincian dan pratinjau dokumen"
-      >
-        <View style={styles.iconBox}>
-          {item.category === "photo" && !item.isMissing ? (
-            <CivicImage
-              uri={item.localUri}
-              fallbackUri={null}
-              compact
-              style={styles.thumbnailImage}
-              accessibilityLabel={`Thumbnail ${item.displayName}`}
-            />
-          ) : (
-            <Text style={styles.iconText}>{icon}</Text>
-          )}
-        </View>
-
-        <View style={styles.infoBox}>
-          <Text style={styles.fileName} numberOfLines={1}>
-            {item.displayName}
-          </Text>
-          <View style={styles.metaRow}>
-            <Text style={styles.metaText} numberOfLines={1}>
-              {formattedSize} • {formattedDate}
-            </Text>
-          </View>
-          <View style={styles.badgeRow}>
-            <View
-              style={[
-                styles.sandboxBadge,
-                item.isMissing && styles.missingBadge,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.sandboxBadgeText,
-                  item.isMissing && styles.missingBadgeText,
-                ]}
-                numberOfLines={1}
-              >
-                {item.isMissing ? "⚠️ Fisik Hilang" : "🔒 Sandbox\u00A0Privat"}
-              </Text>
-            </View>
-            {!item.isMissing && (
-              <View style={styles.previewHintBadge}>
-                <Text style={styles.previewHintText} numberOfLines={1}>
-                  {item.category === "photo" ? "👁️ Lihat\u00A0Foto" : "📖 Baca\u00A0PDF"}
+      <View style={styles.container} accessibilityLabel={a11yLabel}>
+        {/* Thumbnail / Document Icon Box */}
+        <TouchableOpacity
+          style={styles.contentArea}
+          onPress={() => onOpen(item)}
+          activeOpacity={0.7}
+        >
+          <View style={styles.thumbnailBox}>
+            {item.category === "photo" && !item.isMissing ? (
+              <CivicImage
+                uri={item.localUri}
+                fallbackUri={null}
+                compact
+                style={styles.thumbnailImage}
+                accessibilityLabel={`Thumbnail ${item.displayName}`}
+              />
+            ) : (
+              <View style={styles.docIconBox}>
+                <Text style={styles.docIconText}>
+                  {item.category === "photo" ? "IMG" : "DOC"}
                 </Text>
               </View>
             )}
           </View>
-        </View>
 
-        {/* Delete Action Button */}
-        <AnimatedPressable
-          style={styles.deleteButton}
-          onPress={handleDeletePress}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          accessibilityRole="button"
-          accessibilityLabel={`Hapus berkas ${item.displayName}`}
-          accessibilityHint="Menghapus berkas fisik dan metadata dari Document Vault"
-        >
-          <Text style={styles.deleteButtonText}>🗑️</Text>
-        </AnimatedPressable>
-      </AnimatedPressable>
+          {/* Info Text */}
+          <View style={styles.infoBox}>
+            <Text style={styles.fileName} numberOfLines={1}>
+              {item.displayName}
+            </Text>
+            <Text style={styles.metaText} numberOfLines={1}>
+              {formattedSize} • {formattedDate}
+            </Text>
+            <View style={styles.statusPill}>
+              <View style={styles.statusDot} />
+              <Text style={styles.statusPillText}>Tersimpan Aman</Text>
+            </View>
+          </View>
+        </TouchableOpacity>
+
+        {/* Action Buttons: Lihat & Hapus */}
+        <View style={styles.actionsRow}>
+          <TouchableOpacity
+            style={styles.viewBtn}
+            onPress={() => onOpen(item)}
+            activeOpacity={0.7}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          >
+            <Text style={styles.viewBtnText}>Lihat</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.deleteBtn}
+            onPress={handleDeletePress}
+            activeOpacity={0.7}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          >
+            <Text style={styles.deleteBtnText}>Hapus</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
     );
   },
   (prevProps, nextProps) => {
@@ -141,10 +127,11 @@ export const VaultFileItem = memo(
 const styles = StyleSheet.create({
   container: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 12,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
     marginBottom: 10,
     borderWidth: 1,
     borderColor: "#E2E8F0",
@@ -153,107 +140,94 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 3,
     elevation: 2,
-    minHeight: 72,
   },
-  containerMissing: {
-    borderColor: "#FECACA",
-    backgroundColor: "#FEF2F2",
+  contentArea: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    marginRight: 10,
   },
-  iconBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 12,
+  thumbnailBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
     backgroundColor: "#F1F5F9",
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 12,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
   },
   thumbnailImage: {
-    width: 52,
-    height: 52,
-    borderRadius: 12,
+    width: 48,
+    height: 48,
   },
-  iconText: {
-    fontSize: 24,
+  docIconBox: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EFF6FF",
+  },
+  docIconText: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: "#2563EB",
   },
   infoBox: {
     flex: 1,
-    marginRight: 8,
+    marginLeft: 12,
   },
   fileName: {
     fontSize: 13.5,
-    fontWeight: "800",
+    fontWeight: "700",
     color: "#0F172A",
-    marginBottom: 3,
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 6,
   },
   metaText: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: "#64748B",
-    fontWeight: "600",
+    marginTop: 2,
   },
-  badgeRow: {
+  statusPill: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
+    gap: 4,
+    marginTop: 4,
+  },
+  statusDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: "#059669",
+  },
+  statusPillText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: "#059669",
+  },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
   },
-  sandboxBadge: {
-    backgroundColor: "#F0FDF4",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: "#BBF7D0",
-    flexShrink: 0,
-  },
-  sandboxBadgeText: {
-    color: "#166534",
-    fontSize: 10,
-    fontWeight: "700",
-  },
-  previewHintBadge: {
+  viewBtn: {
     backgroundColor: "#EFF6FF",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-    flexShrink: 0,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
   },
-  previewHintText: {
-    color: "#1D4ED8",
-    fontSize: 10,
+  viewBtnText: {
+    fontSize: 12,
     fontWeight: "700",
+    color: "#2563EB",
   },
-  missingBadge: {
+  deleteBtn: {
     backgroundColor: "#FEF2F2",
-    borderColor: "#FECACA",
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
   },
-  missingBadgeText: {
-    color: "#991B1B",
-    fontSize: 10,
+  deleteBtnText: {
+    fontSize: 12,
     fontWeight: "700",
-  },
-  deleteButton: {
-    width: 38,
-    height: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    flexShrink: 0,
-  },
-  deleteButtonText: {
-    fontSize: 16,
+    color: "#DC2626",
   },
 });

@@ -52,6 +52,7 @@ export type MapControlsProps = {
   onModeChange: (mode: TrackingMode) => void;
   onRecenter: () => void;
   isRecenterDisabled: boolean;
+  onOpenSettings?: () => void;
 };
 
 export type LocationStatusBannerProps = {
