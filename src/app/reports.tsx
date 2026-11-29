@@ -30,6 +30,7 @@ import { Report, ReportStatus } from "../types/report";
 import { useReportSearch } from "../hooks/useReportSearch";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { LAYOUT_CONSTRAINTS } from "../constants/breakpoints";
+import { supabaseAuthService } from "../services/supabase/supabaseAuthService";
 import {
   getReportPhotoUri,
   isReportUsingVaultMedia,
@@ -99,13 +100,39 @@ export default function ReportsScreen() {
     Boolean(params?.createWithVaultUri)
   );
 
-  // Jika dialihkan dari Document Vault dengan berkas yang dipilih, buka modal lapor otomatis
+  // Filter lingkup laporan: Semua Laporan vs Laporan Saya
+  const [scopeFilter, setScopeFilter] = useState<"all" | "my">("all");
+
+  // Guard pelaporan untuk warga belum terverifikasi (Mode Tamu / Read-Only)
+  const handleOpenCreateReport = useCallback(() => {
+    const user = supabaseAuthService.getCurrentUser();
+    if (user.isGuest) {
+      Alert.alert(
+        "Akses Pelaporan Terbatas (Read-Only)",
+        "Warga yang belum terverifikasi hanya dapat membaca dan memantau laporan bencana (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat melaporkan bencana baru.",
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Buka Profil / Masuk",
+            onPress: () => router.push("/profile"),
+          },
+        ]
+      );
+      return;
+    }
+    setIsCreateModalVisible(true);
+  }, [router]);
+
+  // Jika dialihkan dari Document Vault dengan berkas yang dipilih, buka modal lapor otomatis (hanya jika terverifikasi)
   useEffect(() => {
     if (params?.createWithVaultUri) {
-      const timer = setTimeout(() => {
-        setIsCreateModalVisible(true);
-      }, 0);
-      return () => clearTimeout(timer);
+      const user = supabaseAuthService.getCurrentUser();
+      if (!user.isGuest) {
+        const timer = setTimeout(() => {
+          setIsCreateModalVisible(true);
+        }, 0);
+        return () => clearTimeout(timer);
+      }
     }
   }, [params?.createWithVaultUri]);
 
@@ -339,7 +366,7 @@ export default function ReportsScreen() {
 
               <TouchableOpacity
                 style={styles.createReportHeaderBtn}
-                onPress={() => setIsCreateModalVisible(true)}
+                onPress={handleOpenCreateReport}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Buat Laporan Baru"
@@ -348,11 +375,69 @@ export default function ReportsScreen() {
                 <Text style={styles.createReportHeaderBtnText}>Buat Laporan</Text>
               </TouchableOpacity>
             </View>
+
+            {/* Segmented Lingkup Laporan: Semua Laporan vs Laporan Saya */}
+            <View style={styles.scopeTabRow}>
+              <TouchableOpacity
+                style={[styles.scopeTabBtn, scopeFilter === "all" && styles.scopeTabBtnActive]}
+                onPress={() => setScopeFilter("all")}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.scopeTabBtnText,
+                    scopeFilter === "all" && styles.scopeTabBtnTextActive,
+                  ]}
+                >
+                  Semua Laporan ({reports.length})
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.scopeTabBtn, scopeFilter === "my" && styles.scopeTabBtnActive]}
+                onPress={() => {
+                  const user = supabaseAuthService.getCurrentUser();
+                  if (user.isGuest) {
+                    Alert.alert(
+                      "Akses Laporan Saya",
+                      "Masuk dengan akun terverifikasi untuk melihat riwayat laporan yang pernah Anda kirimkan.",
+                      [
+                        { text: "Nanti", style: "cancel" },
+                        {
+                          text: "Buka Profil / Masuk",
+                          onPress: () => router.push("/profile"),
+                        },
+                      ]
+                    );
+                    return;
+                  }
+                  setScopeFilter("my");
+                }}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.scopeTabBtnText,
+                    scopeFilter === "my" && styles.scopeTabBtnTextActive,
+                  ]}
+                >
+                  Laporan Saya
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Virtualized Report Feed with Unified ListHeaderComponent */}
           <ReportList
-            reports={reports}
+            reports={
+              scopeFilter === "my"
+                ? reports.filter(
+                    (r) =>
+                      r.reporterId === supabaseAuthService.getCurrentUser().id ||
+                      (r as any).reporter_id === supabaseAuthService.getCurrentUser().id
+                  )
+                : reports
+            }
             loading={loading}
             isFromCache={isFromCache}
             onUpdateStatus={handleUpdateStatus}
@@ -546,6 +631,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  scopeTabRow: {
+    flexDirection: "row",
+    backgroundColor: "#F1F5F9",
+    borderRadius: 10,
+    padding: 3,
+    marginTop: 10,
+    gap: 4,
+  },
+  scopeTabBtn: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 7,
+    alignItems: "center",
+  },
+  scopeTabBtnActive: {
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  scopeTabBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#64748B",
+  },
+  scopeTabBtnTextActive: {
+    color: "#2563EB",
+    fontWeight: "700",
   },
   createReportHeaderBtn: {
     flexDirection: "row",

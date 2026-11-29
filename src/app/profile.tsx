@@ -13,7 +13,7 @@
  * - Struktur D: Pengaturan Akun (Ubah Profil, Keluar / Reset).
  */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import {
   StyleSheet,
   View,
@@ -51,6 +51,25 @@ export default function ProfileScreen() {
   const [inputPhone, setInputPhone] = useState<string>("");
   const [inputNIK, setInputNIK] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [isSyncingSupabase, setIsSyncingSupabase] = useState<boolean>(false);
+
+  const handleSyncToSupabase = async () => {
+    setIsSyncingSupabase(true);
+    const res = await supabaseAuthService.syncAccountToSupabase();
+    setIsSyncingSupabase(false);
+
+    if (res.success) {
+      Alert.alert(
+        "Sinkronisasi Berhasil",
+        "Akun Anda berhasil disinkronkan ke server Supabase Authentication (Users)!"
+      );
+    } else {
+      Alert.alert(
+        "Info Sinkronisasi Supabase",
+        res.error || "Gagal menyambung ke server Supabase."
+      );
+    }
+  };
 
   // Berlangganan perubahan status autentikasi Supabase
   useEffect(() => {
@@ -222,14 +241,27 @@ export default function ProfileScreen() {
                 </View>
               </View>
             ) : (
-              <TouchableOpacity
-                style={styles.signOutHeaderBtn}
-                onPress={handleLogout}
-                disabled={loading}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.signOutHeaderBtnText}>Keluar Akun</Text>
-              </TouchableOpacity>
+              <View style={styles.syncCardRow}>
+                <TouchableOpacity
+                  style={styles.syncSupabaseBtn}
+                  onPress={handleSyncToSupabase}
+                  disabled={isSyncingSupabase}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.syncSupabaseBtnText}>
+                    {isSyncingSupabase ? "Menyelaraskan..." : "☁️ Sinkronkan ke Supabase"}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.signOutHeaderBtn}
+                  onPress={handleLogout}
+                  disabled={loading}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.signOutHeaderBtnText}>Keluar Akun</Text>
+                </TouchableOpacity>
+              </View>
             )}
           </View>
 
@@ -695,5 +727,27 @@ const styles = StyleSheet.create({
     color: "#94A3B8",
     marginTop: 6,
     marginBottom: 12,
+  },
+  syncCardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 12,
+    gap: 8,
+  },
+  syncSupabaseBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    backgroundColor: "#F0FDF4",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    alignItems: "center",
+  },
+  syncSupabaseBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#16A34A",
   },
 });

@@ -11,6 +11,8 @@ import {
   findActiveBreaches,
   findNearestHazardZone,
   getHazardLevelBadge,
+  convertReportToHazardZone,
+  buildHazardZonesFromReports,
 } from "../src/utils/geofence.ts";
 import { MALANG_DISASTER_ZONES } from "../src/constants/disasterZones.ts";
 
@@ -71,4 +73,41 @@ test("getHazardLevelBadge: returns appropriate styling tokens for each hazard le
 
   const medium = getHazardLevelBadge("medium");
   assert.equal(medium.label, "Risiko Sedang");
+});
+
+test("convertReportToHazardZone & buildHazardZonesFromReports: dynamic geofence from citizen reports", () => {
+  const mockFloodReport = {
+    id: "rep_flood_123",
+    title: "Banjir Luapan Drainase Tlogomas",
+    category: "flood",
+    description: "Air meluap 40cm merendam aspal",
+    status: "submitted",
+    coordinate: { latitude: -7.9225, longitude: 112.5982 },
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    severity: "high",
+    isSimulation: false,
+  };
+
+  const zone = convertReportToHazardZone(mockFloodReport);
+  assert.equal(zone.id, "report_zone_rep_flood_123");
+  assert.equal(zone.category, "flood");
+  assert.equal(zone.hazardLevel, "critical");
+  assert.equal(zone.radiusMeters, 450);
+  assert.ok(zone.name.includes("Banjir"));
+  assert.equal(zone.center.latitude, -7.9225);
+  assert.equal(zone.center.longitude, 112.5982);
+  assert.ok(zone.fillColor.startsWith("rgba"));
+  assert.ok(zone.strokeColor.startsWith("#"));
+  assert.ok(zone.photoUri, "Zone must resolve photoUri for evidence display");
+  assert.equal(zone.reportId, "rep_flood_123");
+  assert.ok(zone.createdAt);
+
+  const list = buildHazardZonesFromReports([
+    mockFloodReport,
+    { ...mockFloodReport, id: "resolved_rep", status: "resolved" },
+  ]);
+  // Resolved reports must be excluded from active hazard zones
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, "report_zone_rep_flood_123");
 });

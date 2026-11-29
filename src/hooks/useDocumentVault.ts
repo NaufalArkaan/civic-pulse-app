@@ -11,6 +11,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { documentVault } from "../services/files/documentVault";
+import { supabaseAuthService } from "../services/supabase/supabaseAuthService";
 import { VaultFile, VaultFileCategory } from "../types/vault";
 
 export function useDocumentVault() {
@@ -55,11 +56,24 @@ export function useDocumentVault() {
       setLoading(false);
     }
 
-    loadInitialFiles();
+    void loadInitialFiles();
+
+    // Muat ulang daftar dokumen secara reaktif saat akun pengguna berganti
+    const unsubscribe = supabaseAuthService.onAuthStateChange(() => {
+      if (isMountedRef.current) {
+        documentVault.listFiles().then((res) => {
+          if (!isMountedRef.current) return;
+          if (res.success && res.data) {
+            setFiles(res.data);
+          }
+        });
+      }
+    });
 
     return () => {
       isActive = false;
       isMountedRef.current = false;
+      unsubscribe();
     };
   }, []);
 

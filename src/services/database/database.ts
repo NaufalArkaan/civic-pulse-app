@@ -13,7 +13,7 @@
 import * as SQLite from "expo-sqlite";
 
 const DB_NAME = "civic_pulse.db";
-const CURRENT_SCHEMA_VERSION = 1;
+const CURRENT_SCHEMA_VERSION = 2;
 
 export class DatabaseManager {
   private dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -34,13 +34,64 @@ export class DatabaseManager {
   }
 
   private async runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
-    // 1. Buat tabel pelacak migrasi
+    // 1. Buat tabel pelacak migrasi & pastikan tabel local_users selalu ada
     await db.execAsync(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY NOT NULL,
         applied_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS local_users (
+        id TEXT PRIMARY KEY NOT NULL,
+        email TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        phone TEXT,
+        role TEXT NOT NULL DEFAULT 'citizen',
+        created_at TEXT NOT NULL,
+        synced_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_local_users_email 
+      ON local_users(email);
     `);
+
+    // 2. Rekonsiliasi kolom cached_reports agar aman terhadap snake_case & camelCase
+    try {
+      const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(cached_reports);");
+      if (cols && cols.length > 0) {
+        const colSet = new Set(cols.map((c) => c.name.toLowerCase()));
+
+        if (!colSet.has("createdat")) {
+          await db.execAsync("ALTER TABLE cached_reports ADD COLUMN createdAt TEXT;");
+        }
+        if (!colSet.has("updatedat")) {
+          await db.execAsync("ALTER TABLE cached_reports ADD COLUMN updatedAt TEXT;");
+        }
+        if (!colSet.has("syncedat")) {
+          await db.execAsync("ALTER TABLE cached_reports ADD COLUMN syncedAt TEXT;");
+        }
+        if (!colSet.has("islocaldraft")) {
+          await db.execAsync("ALTER TABLE cached_reports ADD COLUMN isLocalDraft INTEGER NOT NULL DEFAULT 0;");
+        }
+        if (!colSet.has("version")) {
+          await db.execAsync("ALTER TABLE cached_reports ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
+        }
+
+        // Sinkronkan nilai timestamp jika kolom snake_case ada
+        await db.execAsync(`
+          UPDATE cached_reports 
+          SET updatedAt = updated_at 
+          WHERE updatedAt IS NULL AND updated_at IS NOT NULL;
+          
+          UPDATE cached_reports 
+          SET createdAt = created_at 
+          WHERE createdAt IS NULL AND created_at IS NOT NULL;
+        `);
+      }
+    } catch {
+      // Abaikan jika alter column gagal / sudah ada
+    }
 
     const result = await db.getFirstAsync<{ version: number }>(
       "SELECT MAX(version) as version FROM schema_migrations"
@@ -66,10 +117,19 @@ export class DatabaseManager {
               isLocalDraft INTEGER NOT NULL DEFAULT 0,
               version INTEGER NOT NULL DEFAULT 1
             );
+          `);
 
-            CREATE INDEX IF NOT EXISTS idx_cached_reports_updatedAt 
-            ON cached_reports(updatedAt);
+          // Buat indeks updatedAt secara aman setelah kolom dipastikan ada
+          try {
+            await db.execAsync(`
+              CREATE INDEX IF NOT EXISTS idx_cached_reports_updatedAt 
+              ON cached_reports(updatedAt);
+            `);
+          } catch {
+            // Indeks sudah ada atau fallback
+          }
 
+          await db.execAsync(`
             CREATE TABLE IF NOT EXISTS outbox_operations (
               operation_id TEXT PRIMARY KEY NOT NULL,
               entity_type TEXT NOT NULL,
@@ -93,6 +153,28 @@ export class DatabaseManager {
 
             INSERT OR REPLACE INTO schema_migrations (version, applied_at)
             VALUES (1, '${new Date().toISOString()}');
+          `);
+        }
+
+        if (currentVersion < 2) {
+          // Migrasi 2: Tabel akun pengguna lokal (local_users)
+          await db.execAsync(`
+            CREATE TABLE IF NOT EXISTS local_users (
+              id TEXT PRIMARY KEY NOT NULL,
+              email TEXT UNIQUE NOT NULL,
+              password_hash TEXT NOT NULL,
+              full_name TEXT NOT NULL,
+              phone TEXT,
+              role TEXT NOT NULL DEFAULT 'citizen',
+              created_at TEXT NOT NULL,
+              synced_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_local_users_email 
+            ON local_users(email);
+
+            INSERT OR REPLACE INTO schema_migrations (version, applied_at)
+            VALUES (2, '${new Date().toISOString()}');
           `);
         }
       });

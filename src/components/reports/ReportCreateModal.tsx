@@ -38,6 +38,7 @@ import { PhotoWatermarkOverlay } from "../common/PhotoWatermarkOverlay";
 import { WatermarkData } from "../../types/watermark";
 import { createWatermarkData } from "../../utils/watermark";
 import { useResponsiveLayout } from "../../hooks/useResponsiveLayout";
+import { supabaseAuthService } from "../../services/supabase/supabaseAuthService";
 import { normalizeLocalFileUri } from "../../utils/reportMedia";
 
 export type ReportCreateModalProps = {
@@ -389,6 +390,14 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
       return;
     }
 
+    const currentUser = supabaseAuthService.getCurrentUser();
+    if (currentUser.isGuest) {
+      setErrorMessage(
+        "Akses Pelaporan Terbatas: Warga belum terverifikasi hanya dapat memantau laporan (Read-Only). Silakan masuk ke akun Anda di menu Profil."
+      );
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage(null);
 
@@ -487,6 +496,16 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
               {errorMessage && (
                 <View style={styles.errorBanner}>
                   <Text style={styles.errorText}>{errorMessage}</Text>
+                </View>
+              )}
+
+              {/* Banner Mode Read-Only untuk Warga Belum Terverifikasi */}
+              {supabaseAuthService.getCurrentUser().isGuest && (
+                <View style={styles.readOnlyBanner}>
+                  <Text style={styles.readOnlyBannerTitle}>🔒 Mode Pantau (Read-Only)</Text>
+                  <Text style={styles.readOnlyBannerDesc}>
+                    Warga yang belum terverifikasi hanya dapat membaca laporan. Masuk atau buat akun di menu Profil untuk dapat mengirim laporan insiden.
+                  </Text>
                 </View>
               )}
 
@@ -884,9 +903,13 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.submitButton, (!isFormValid || isSubmitting) && styles.submitButtonDisabled]}
+                style={[
+                  styles.submitButton,
+                  (!isFormValid || isSubmitting || supabaseAuthService.getCurrentUser().isGuest) &&
+                    styles.submitButtonDisabled,
+                ]}
                 onPress={handleSubmit}
-                disabled={!isFormValid || isSubmitting}
+                disabled={!isFormValid || isSubmitting || supabaseAuthService.getCurrentUser().isGuest}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Kirim Laporan"
@@ -896,6 +919,8 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                     <ActivityIndicator size="small" color="#FFFFFF" />
                     <Text style={styles.submitButtonText}>Mengirim...</Text>
                   </View>
+                ) : supabaseAuthService.getCurrentUser().isGuest ? (
+                  <Text style={styles.submitButtonText}>Perlu Akun Terverifikasi (Read-Only)</Text>
                 ) : (
                   <Text style={styles.submitButtonText}>Kirim Laporan</Text>
                 )}
@@ -994,6 +1019,25 @@ const styles = StyleSheet.create({
     color: "#DC2626",
     fontSize: 12,
     fontWeight: "600",
+    lineHeight: 16,
+  },
+  readOnlyBanner: {
+    backgroundColor: "#EFF6FF",
+    borderColor: "#BFDBFE",
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 3,
+  },
+  readOnlyBannerTitle: {
+    color: "#1E40AF",
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  readOnlyBannerDesc: {
+    color: "#3B82F6",
+    fontSize: 11.5,
     lineHeight: 16,
   },
   fieldGroup: {

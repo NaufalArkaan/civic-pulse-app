@@ -9,6 +9,7 @@ import { EdgeInsets } from "react-native-safe-area-context";
 import { Coordinate, LocationStatus, MapRegion, TrackingMode } from "./location";
 import { CivicReport } from "./report";
 import { VaultFile } from "./vault";
+import { DisasterHazardZone } from "./geofence";
 
 /* =========================================================================
  * Pertemuan 9: Modul LBS & Interactive Mapping Components
@@ -46,6 +47,8 @@ export type SelectedReportCardProps = {
   onClose: () => void;
   onFocusReport?: (report: CivicReport) => void;
   insets?: EdgeInsets;
+  hazardZone?: DisasterHazardZone | null;
+  onViewHazardZone?: (zone: DisasterHazardZone) => void;
 };
 
 export type MapControlsProps = {

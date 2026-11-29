@@ -15,6 +15,8 @@ export type VaultFile = {
   localUri: string;
   category: VaultFileCategory;
   isMissing?: boolean;
+  ownerId?: string | null;
+  ownerEmail?: string | null;
 };
 
 export type VaultOperationResult<T = void> = {

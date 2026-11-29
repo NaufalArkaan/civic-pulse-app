@@ -41,9 +41,15 @@ import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { FloatingNavBar } from "../components/common";
 import { useGeofencing } from "../hooks/useGeofencing";
 import { DisasterHazardZone } from "../types/geofence";
+import { MALANG_DISASTER_ZONES } from "../constants/disasterZones";
+import { buildHazardZonesFromReports, convertReportToHazardZone } from "../utils/geofence";
+import { getReportPhotoUri, DISASTER_CATEGORY_PHOTOS } from "../utils/reportMedia";
+import { useRouter } from "expo-router";
+import { supabaseAuthService } from "../services/supabase/supabaseAuthService";
 
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const mapRef = useRef<MapView>(null);
   const { centeredContainerStyle } = useResponsiveLayout();
 
@@ -77,10 +83,24 @@ export default function MapScreen() {
   // State untuk Modal Detail Zona Rawan Bencana (Geofencing)
   const [selectedHazardZone, setSelectedHazardZone] = useState<DisasterHazardZone | null>(null);
 
+  // Menggabungkan zona rawan referensi statis Malang Raya dengan zona geofencing dinamis dari laporan bencana warga
+  const combinedHazardZones = useMemo(() => {
+    const dynamicZones = buildHazardZonesFromReports(mapReports);
+    return [...MALANG_DISASTER_ZONES, ...dynamicZones];
+  }, [mapReports]);
+
   const handleCreateReport = useCallback(
     async (newReport: Omit<Report, "id" | "createdAt" | "updatedAt">) => {
       const res = await reportRepository.createReport(newReport);
       if (res.success) {
+        if (res.data) {
+          // Segera tambahkan ke mapReports secara optimistik agar lingkaran geofencing langsung muncul
+          setMapReports((prev) => {
+            const exists = prev.some((r) => r.id === res.data!.id);
+            if (exists) return prev.map((r) => (r.id === res.data!.id ? res.data! : r));
+            return [res.data!, ...prev];
+          });
+        }
         reportSearchService.refresh();
       }
       return res;
@@ -110,6 +130,7 @@ export default function MapScreen() {
     dismissZoneAlert: dismissGeofenceAlert,
   } = useGeofencing({
     userLocation,
+    zones: combinedHazardZones,
   });
 
   const hasAutoCenteredRef = useRef<boolean>(false);
@@ -173,6 +194,38 @@ export default function MapScreen() {
     return formatDistance(distanceMeters);
   }, [userLocation, selectedReport]);
 
+  const selectedReportHazardZone = useMemo(() => {
+    if (!selectedReport) return null;
+    return (
+      disasterZones.find((z) => z.id === `report_zone_${selectedReport.id}`) ||
+      convertReportToHazardZone(selectedReport)
+    );
+  }, [selectedReport, disasterZones]);
+
+  // Menjamin foto bukti dan timestamp selalu segar jika bersumber dari laporan warga
+  const activeHazardZone = useMemo(() => {
+    if (!selectedHazardZone) return null;
+    const match = mapReports.find(
+      (r) =>
+        `report_zone_${r.id}` === selectedHazardZone.id ||
+        r.id === selectedHazardZone.reportId
+    );
+    if (match) {
+      const freshPhoto =
+        getReportPhotoUri(match) ||
+        match.mediaPath ||
+        selectedHazardZone.photoUri ||
+        DISASTER_CATEGORY_PHOTOS[match.category] ||
+        null;
+      return {
+        ...selectedHazardZone,
+        photoUri: freshPhoto,
+        createdAt: selectedHazardZone.createdAt || match.createdAt,
+      };
+    }
+    return selectedHazardZone;
+  }, [selectedHazardZone, mapReports]);
+
   const handleOpenSettings = useCallback(() => {
     Alert.alert(
       "Pengaturan Peta & Sensor",
@@ -196,6 +249,26 @@ export default function MapScreen() {
   }, [trackingMode]);
 
   const topInsetPadding = Math.max(insets.top, 12);
+
+  // Guard untuk membatasi warga yang belum terverifikasi (Mode Tamu / Read-Only)
+  const handleOpenCreateReport = useCallback(() => {
+    const user = supabaseAuthService.getCurrentUser();
+    if (user.isGuest) {
+      Alert.alert(
+        "Akses Pelaporan Terbatas (Read-Only)",
+        "Warga yang belum terverifikasi hanya dapat memantau dan membaca laporan di peta (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat melaporkan bencana dan kerusakan fasilitas publik.",
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Buka Profil / Masuk",
+            onPress: () => router.push("/profile"),
+          },
+        ]
+      );
+      return;
+    }
+    setIsCreateModalVisible(true);
+  }, [router]);
 
   return (
     <View style={styles.container}>
@@ -261,6 +334,8 @@ export default function MapScreen() {
           distanceFormatted={formattedDistance}
           onClose={handleMapPress}
           onFocusReport={handleFocusReport}
+          hazardZone={selectedReportHazardZone}
+          onViewHazardZone={(zone) => setSelectedHazardZone(zone)}
           insets={insets}
         />
       )}
@@ -269,7 +344,7 @@ export default function MapScreen() {
       {!selectedReport && (
         <TouchableOpacity
           style={[styles.mapFabButton, { bottom: Math.max(insets.bottom, 12) + 72 }]}
-          onPress={() => setIsCreateModalVisible(true)}
+          onPress={handleOpenCreateReport}
           activeOpacity={0.85}
           accessibilityRole="button"
           accessibilityLabel="Buat Laporan Baru"
@@ -289,8 +364,8 @@ export default function MapScreen() {
 
       {/* 6. Modal Detail Zona Bahaya Geofencing (SDG 11) */}
       <GeofenceZoneModal
-        zone={selectedHazardZone}
-        visible={!!selectedHazardZone}
+        zone={activeHazardZone}
+        visible={!!activeHazardZone}
         onClose={() => setSelectedHazardZone(null)}
         onFocusZone={(zone) => {
           mapRef.current?.animateToRegion(

@@ -72,7 +72,11 @@ export const AuthModal = memo(function AuthModal({
       } else if (mode === "register") {
         const res = await supabaseAuthService.signUp(email, password, fullName, phone);
         if (res.success) {
-          setSuccessMessage(res.message || "Pendaftaran berhasil!");
+          setSuccessMessage(res.message || "Pendaftaran berhasil! Akun Anda aktif.");
+          setTimeout(() => {
+            handleClose();
+            onSuccess?.();
+          }, 600);
         } else {
           setErrorMessage(res.error || "Gagal mendaftar.");
         }

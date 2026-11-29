@@ -66,7 +66,55 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       );
 
       CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox_operations(status);
+
+      CREATE TABLE IF NOT EXISTS local_users (
+        id TEXT PRIMARY KEY NOT NULL,
+        email TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        phone TEXT,
+        role TEXT NOT NULL DEFAULT 'citizen',
+        created_at TEXT NOT NULL,
+        synced_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_local_users_email ON local_users(email);
     `);
+
+    // Rekonsiliasi kolom cached_reports agar kompatibel dengan camelCase dan snake_case
+    try {
+      const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(cached_reports);");
+      const colSet = new Set(cols.map((c) => c.name.toLowerCase()));
+
+      if (!colSet.has("createdat")) {
+        await db.execAsync("ALTER TABLE cached_reports ADD COLUMN createdAt TEXT;");
+      }
+      if (!colSet.has("updatedat")) {
+        await db.execAsync("ALTER TABLE cached_reports ADD COLUMN updatedAt TEXT;");
+      }
+      if (!colSet.has("syncedat")) {
+        await db.execAsync("ALTER TABLE cached_reports ADD COLUMN syncedAt TEXT;");
+      }
+      if (!colSet.has("islocaldraft")) {
+        await db.execAsync("ALTER TABLE cached_reports ADD COLUMN isLocalDraft INTEGER NOT NULL DEFAULT 0;");
+      }
+      if (!colSet.has("version")) {
+        await db.execAsync("ALTER TABLE cached_reports ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
+      }
+
+      // Sinkronkan nilai timestamp jika kolom baru ditambahkan
+      await db.execAsync(`
+        UPDATE cached_reports 
+        SET updatedAt = updated_at 
+        WHERE updatedAt IS NULL AND updated_at IS NOT NULL;
+        
+        UPDATE cached_reports 
+        SET createdAt = created_at 
+        WHERE createdAt IS NULL AND created_at IS NOT NULL;
+      `);
+    } catch {
+      // Abaikan jika alter column sudah dilakukan
+    }
 
     dbInstance = db;
     return db;

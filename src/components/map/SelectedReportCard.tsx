@@ -63,6 +63,8 @@ export const SelectedReportCard = memo(function SelectedReportCard({
   onClose,
   onFocusReport,
   insets,
+  hazardZone,
+  onViewHazardZone,
 }: SelectedReportCardProps) {
   const router = useRouter();
   const { width } = useWindowDimensions();
@@ -162,6 +164,20 @@ export const SelectedReportCard = memo(function SelectedReportCard({
                 {statusMeta.label}
               </Text>
             </View>
+
+            {/* Geofence Radius Pill */}
+            {hazardZone && onViewHazardZone && (
+              <TouchableOpacity
+                style={styles.geofencePill}
+                onPress={() => onViewHazardZone(hazardZone)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`Lihat protokol zona bahaya geofencing radius ${hazardZone.radiusMeters} meter`}
+              >
+                <Text style={styles.geofencePillIcon}>🛡️</Text>
+                <Text style={styles.geofencePillText}>{hazardZone.radiusMeters}m</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <TouchableOpacity
@@ -357,6 +373,25 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 10.5,
     fontWeight: "600",
+  },
+  geofencePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    gap: 3,
+  },
+  geofencePillIcon: {
+    fontSize: 10,
+  },
+  geofencePillText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: "#DC2626",
   },
   closeBtn: {
     width: 26,

@@ -13,6 +13,7 @@ import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+    Alert,
     Modal,
     RefreshControl,
     ScrollView,
@@ -23,6 +24,7 @@ import {
     View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
 
 import {
     VaultEmptyState,
@@ -132,22 +134,64 @@ export default function VaultScreen() {
 
   const [jitActionType, setJitActionType] = useState<"import" | "gallery" | "camera">("import");
 
+  // State pengguna untuk mendeteksi mode tamu (warga belum terverifikasi)
+  const [authUser, setAuthUser] = useState(() => supabaseAuthService.getCurrentUser());
+
+  useEffect(() => {
+    const unsub = supabaseAuthService.subscribe((u: AuthUser) => {
+      setAuthUser(u);
+    });
+    return unsub;
+  }, []);
+
+  // Guard pembatasan akses tambah berkas untuk warga yang belum terverifikasi (Mode Tamu / Read-Only)
+  const checkGuestAndWarn = useCallback((): boolean => {
+    const user = supabaseAuthService.getCurrentUser();
+    if (user.isGuest) {
+      Alert.alert(
+        "Akses Tambah Dokumen Terbatas (Read-Only)",
+        "Warga yang belum terverifikasi hanya dapat melihat berkas (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat menambah dokumen, foto bukti lapangan, atau catatan ke dalam brankas.",
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Buka Profil / Masuk",
+            onPress: () => router.push("/profile"),
+          },
+        ]
+      );
+      return true;
+    }
+    return false;
+  }, [router]);
+
+  const handleOpenAddOptions = useCallback(() => {
+    if (checkGuestAndWarn()) return;
+    setIsAddOptionsVisible(true);
+  }, [checkGuestAndWarn]);
+
   const handleTriggerImport = useCallback(() => {
+    if (checkGuestAndWarn()) return;
     setJitActionType("import");
     setIsJitModalVisible(true);
-  }, []);
+  }, [checkGuestAndWarn]);
 
   const handleTriggerImportImage = useCallback(() => {
+    if (checkGuestAndWarn()) return;
     setJitActionType("gallery");
     setIsJitModalVisible(true);
-  }, []);
+  }, [checkGuestAndWarn]);
 
   const handleTriggerTakePhoto = useCallback(() => {
+    if (checkGuestAndWarn()) return;
     setJitActionType("camera");
     setIsJitModalVisible(true);
-  }, []);
+  }, [checkGuestAndWarn]);
 
   const handleConfirmImport = useCallback(async () => {
+    if (checkGuestAndWarn()) {
+      setIsJitModalVisible(false);
+      return;
+    }
     setIsJitModalVisible(false);
     let success = false;
     if (jitActionType === "camera") {
@@ -162,7 +206,7 @@ export default function VaultScreen() {
         "Berkas berhasil diamankan di Scoped Storage privat!",
       );
     }
-  }, [jitActionType, importDocument, importImage, takeCameraPhoto, showTimedSuccessToast]);
+  }, [jitActionType, importDocument, importImage, takeCameraPhoto, showTimedSuccessToast, checkGuestAndWarn]);
 
   const handleCancelImport = useCallback(() => {
     setIsJitModalVisible(false);
@@ -172,10 +216,15 @@ export default function VaultScreen() {
    * Membuka modal pembuatan dokumen laporan nyata dengan pilihan ukuran MB
    */
   const handleOpenCreateModal = useCallback(() => {
+    if (checkGuestAndWarn()) return;
     setIsCreateModalVisible(true);
-  }, []);
+  }, [checkGuestAndWarn]);
 
   const handleSubmitCreateDocument = useCallback(async () => {
+    if (checkGuestAndWarn()) {
+      setIsCreateModalVisible(false);
+      return;
+    }
     const cleanTitle = docTitle.trim() || `Dokumen_Bukti_${Date.now()}`;
     const timestamp = new Date().toLocaleString("id-ID");
     const structuredContent = `DOKUMEN BUKTI LAPANGAN CIVIC PULSE (SDG 11)
@@ -206,6 +255,7 @@ ${docNotes.trim() || "-"}`;
     docSizeMb,
     addDemoReport,
     showTimedSuccessToast,
+    checkGuestAndWarn,
   ]);
 
   const handleDeleteFile = useCallback(
@@ -222,6 +272,22 @@ ${docNotes.trim() || "-"}`;
 
   const handleUseAsReportEvidence = useCallback(
     (file: VaultFile) => {
+      const user = supabaseAuthService.getCurrentUser();
+      if (user.isGuest) {
+        Alert.alert(
+          "Akses Pelaporan Terbatas (Read-Only)",
+          "Warga yang belum terverifikasi hanya dapat membaca dan memantau laporan bencana (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat melaporkan bencana dengan lampiran berkas ini.",
+          [
+            { text: "Batal", style: "cancel" },
+            {
+              text: "Buka Profil / Masuk",
+              onPress: () => router.push("/profile"),
+            },
+          ]
+        );
+        return;
+      }
+
       setIsPreviewVisible(false);
       router.push({
         pathname: "/reports",
@@ -283,10 +349,34 @@ ${docNotes.trim() || "-"}`;
             </View>
           )}
 
+          {/* Banner Peringatan Read-Only untuk Warga Belum Terverifikasi */}
+          {authUser.isGuest && (
+            <View style={styles.guestReadOnlyCard}>
+              <View style={styles.guestBannerContent}>
+                <Text style={styles.guestBannerIcon}>🔒</Text>
+                <View style={styles.guestBannerTextWrapper}>
+                  <Text style={styles.guestBannerTitle}>
+                    Mode Tamu: Akses Dokumen Read-Only
+                  </Text>
+                  <Text style={styles.guestBannerDesc}>
+                    Warga yang belum terverifikasi hanya dapat melihat berkas dokumen (Read-Only). Masuk atau daftarkan akun di Profil untuk menambah berkas bukti baru.
+                  </Text>
+                </View>
+              </View>
+              <TouchableOpacity
+                style={styles.guestBannerActionBtn}
+                activeOpacity={0.8}
+                onPress={() => router.push("/profile")}
+              >
+                <Text style={styles.guestBannerActionText}>Buka Profil / Masuk →</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Daftar Berkas & Bukti Laporan Lapangan */}
           {files.length === 0 && !loading ? (
             <VaultEmptyState
-              onAddFile={() => setIsAddOptionsVisible(true)}
+              onAddFile={handleOpenAddOptions}
               isImporting={isImporting}
             />
           ) : (
@@ -294,7 +384,7 @@ ${docNotes.trim() || "-"}`;
               files={files}
               onOpenFile={handleOpenFile}
               onDeleteFile={handleDeleteFile}
-              onAddFile={() => setIsAddOptionsVisible(true)}
+              onAddFile={handleOpenAddOptions}
               isImporting={isImporting}
             />
           )}
@@ -639,6 +729,52 @@ const styles = StyleSheet.create({
     color: "#991B1B",
     fontSize: 12,
     fontWeight: "600",
+  },
+  guestReadOnlyCard: {
+    backgroundColor: "#FFFBEB",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    padding: 14,
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  guestBannerContent: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  guestBannerIcon: {
+    fontSize: 18,
+    marginRight: 10,
+    marginTop: 1,
+  },
+  guestBannerTextWrapper: {
+    flex: 1,
+  },
+  guestBannerTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#92400E",
+    marginBottom: 3,
+  },
+  guestBannerDesc: {
+    fontSize: 11.5,
+    color: "#B45309",
+    lineHeight: 16,
+  },
+  guestBannerActionBtn: {
+    marginTop: 10,
+    alignSelf: "flex-start",
+    backgroundColor: "#D97706",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  guestBannerActionText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
   bottomSpacer: {
     height: 110,

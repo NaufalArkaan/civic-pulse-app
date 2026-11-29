@@ -42,34 +42,39 @@ export const GeofenceOverlay = memo(function GeofenceOverlay({
 
   return (
     <>
-      {zones.map((zone) => (
-        <React.Fragment key={zone.id}>
-          {/* Lingkaran Radius Bahaya Geofence */}
-          <Circle
-            center={zone.center}
-            radius={zone.radiusMeters}
-            fillColor={zone.fillColor}
-            strokeColor={zone.strokeColor}
-            strokeWidth={2}
-            zIndex={1}
-          />
+      {zones.map((zone) => {
+        const isDynamic = zone.id.startsWith("report_zone_");
 
-          {/* Marker Pusat Zona Rawan Bencana */}
-          <Marker
-            coordinate={zone.center}
-            onPress={() => onSelectZone(zone)}
-            tracksViewChanges={false}
-            zIndex={2}
-          >
-            <View style={[styles.markerBadge, { borderColor: zone.strokeColor }]}>
-              <Text style={styles.markerIcon}>{getCategoryIcon(zone.category)}</Text>
-              <Text style={styles.markerText} numberOfLines={1}>
-                {zone.name.replace(/Zona Rawan\s*/i, "")}
-              </Text>
-            </View>
-          </Marker>
-        </React.Fragment>
-      ))}
+        return (
+          <React.Fragment key={zone.id}>
+            {/* Lingkaran Radius Bahaya Geofence */}
+            <Circle
+              center={zone.center}
+              radius={zone.radiusMeters}
+              fillColor={zone.fillColor}
+              strokeColor={zone.strokeColor}
+              strokeWidth={2}
+              zIndex={1}
+            />
+
+            {/* Marker Pusat Zona Rawan Bencana */}
+            <Marker
+              coordinate={zone.center}
+              onPress={() => onSelectZone(zone)}
+              tracksViewChanges={false}
+              centerOffset={isDynamic ? { x: 0, y: -28 } : undefined}
+              zIndex={isDynamic ? 12 : 2}
+            >
+              <View style={[styles.markerBadge, { borderColor: zone.strokeColor }]}>
+                <Text style={styles.markerIcon}>{getCategoryIcon(zone.category)}</Text>
+                <Text style={styles.markerText} numberOfLines={1}>
+                  {zone.name.replace(/Zona (Rawan|Bahaya|Waspada)\s*:?\s*/i, "")}
+                </Text>
+              </View>
+            </Marker>
+          </React.Fragment>
+        );
+      })}
     </>
   );
 });

@@ -28,6 +28,14 @@ export interface DisasterHazardZone {
   emergencyContact: string; // Nomor darurat terkait (BPBD / Damkar / PMI)
   fillColor: string; // Warna lingkaran transparan di peta
   strokeColor: string; // Warna garis batas lingkaran
+  /** URI foto bukti lapangan untuk zona bahaya */
+  photoUri?: string | null;
+  /** Jalur berkas media asli laporan */
+  mediaPath?: string | null;
+  /** Waktu pencatatan/laporan */
+  createdAt?: string;
+  /** ID laporan insiden terkait jika dinamis */
+  reportId?: string;
 }
 
 export interface GeofenceEvaluationResult {

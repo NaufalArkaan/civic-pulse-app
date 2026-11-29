@@ -10,6 +10,7 @@ import { RepositoryResult, SyncState } from "../../types/sync";
 import { SearchCriteria, normalizeQuery } from "../../types/search";
 import { reportCacheRepository } from "../database/reportCacheRepository";
 import { outboxRepository } from "../database/outboxRepository";
+import { supabaseAuthService } from "../supabase/supabaseAuthService";
 import { networkService } from "../network/networkService";
 import { mockRealtimeProvider } from "../../providers/realtime/MockRealtimeProvider";
 import {
@@ -178,9 +179,11 @@ export class ReportRepository {
     const now = new Date().toISOString();
     const idempotencyKey = `idemp_${reportId}`;
 
+    const currentUser = supabaseAuthService.getCurrentUser();
     const report: Report = {
       ...newReportData,
       id: reportId,
+      reporterId: newReportData.reporterId || (currentUser.isGuest ? null : currentUser.id),
       status: "submitted",
       createdAt: now,
       updatedAt: now,

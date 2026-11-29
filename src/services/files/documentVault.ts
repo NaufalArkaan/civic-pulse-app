@@ -26,6 +26,7 @@ import {
 } from "../../utils/fileValidation";
 import { primeLocalImageCache } from "../../utils/reportMedia";
 import { FileMetadataRepository } from "./fileMetadataRepository";
+import { supabaseAuthService } from "../supabase/supabaseAuthService";
 
 /**
  * Menyalin berkas secara tangguh (resilient) ke sandbox Scoped Storage
@@ -153,15 +154,31 @@ export class DocumentVaultService implements IDocumentVaultService {
 
   /**
    * Menampilkan daftar file di vault beserta verifikasi keberadaan fisik (missing detection)
+   * Terisolasi per akun pengguna (setiap akun memiliki daftar dokumen miliknya sendiri)
    */
-  async listFiles(): Promise<VaultOperationResult<VaultFile[]>> {
+  async listFiles(userIdFilter?: string): Promise<VaultOperationResult<VaultFile[]>> {
     try {
       await this.initializeVault();
       const files = await this.metadataRepo.loadManifest();
+      const currentUser = supabaseAuthService.getCurrentUser();
+      const targetId = userIdFilter !== undefined ? userIdFilter : currentUser.id;
+
+      // Filter terisolasi: Akun A hanya melihat dokumen Akun A, Akun B hanya melihat dokumen Akun B
+      const scopedFiles = files.filter((file) => {
+        if (!file.ownerId || file.ownerId === "guest") {
+          return targetId === "guest" || currentUser.isGuest;
+        }
+        return (
+          file.ownerId === targetId ||
+          (Boolean(currentUser.email) &&
+            Boolean(file.ownerEmail) &&
+            file.ownerEmail?.toLowerCase() === currentUser.email.toLowerCase())
+        );
+      });
 
       // Verifikasi integritas: pastikan file fisik benar-benar ada di storage
       const verifiedFiles = await Promise.all(
-        files.map(async (file) => {
+        scopedFiles.map(async (file) => {
           try {
             const fileName = file.localUri.split("/").pop() || `${file.id}_${file.displayName}`;
             const activeLocalUri = `${this.vaultDir}${fileName}`;
@@ -293,6 +310,7 @@ export class DocumentVaultService implements IDocumentVaultService {
         primeLocalImageCache(targetUri, base64Data, mimeType);
       }
 
+      const currentUser = supabaseAuthService.getCurrentUser();
       const vaultEntry: VaultFile = {
         id: fileId,
         displayName: cleanName,
@@ -302,6 +320,8 @@ export class DocumentVaultService implements IDocumentVaultService {
         localUri: targetUri,
         category: finalCategory,
         isMissing: false,
+        ownerId: currentUser.id,
+        ownerEmail: currentUser.email || null,
       };
 
       // 6. Simpan metadata dengan proteksi rollback atomik
@@ -407,6 +427,7 @@ export class DocumentVaultService implements IDocumentVaultService {
       const diskSize = "size" in info && typeof info.size === "number" ? info.size : targetBytes;
       const recordedSizeBytes = Math.max(diskSize, targetBytes);
 
+      const currentUser = supabaseAuthService.getCurrentUser();
       const entry: VaultFile = {
         id: fileId,
         displayName: displayFileName,
@@ -416,6 +437,8 @@ export class DocumentVaultService implements IDocumentVaultService {
         localUri: targetUri,
         category,
         isMissing: false,
+        ownerId: currentUser.id,
+        ownerEmail: currentUser.email || null,
       };
 
       const saved = await this.metadataRepo.addFile(entry);

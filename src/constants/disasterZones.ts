@@ -6,6 +6,18 @@
 
 import type { DisasterHazardZone } from "../types/geofence";
 
+// Foto representasi riil mitigasi bencana & kerusakan infrastruktur publik (High Resolution)
+export const DISASTER_CATEGORY_PHOTOS = {
+  "road-damage":
+    "https://images.unsplash.com/photo-1515162816999-a0c47dc192f7?w=800&auto=format&fit=crop&q=80",
+  flood:
+    "https://images.unsplash.com/photo-1547683905-f686c993aae5?w=800&auto=format&fit=crop&q=80",
+  landslide:
+    "https://images.unsplash.com/photo-1590682680695-43b964a3ae17?w=800&auto=format&fit=crop&q=80",
+  "street-light":
+    "https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800&auto=format&fit=crop&q=80",
+};
+
 export const MALANG_DISASTER_ZONES: DisasterHazardZone[] = [
   {
     id: "zone_das_brantas_jodipan",
@@ -24,6 +36,7 @@ export const MALANG_DISASTER_ZONES: DisasterHazardZone[] = [
     emergencyContact: "BPBD Kota Malang: (0341) 714888",
     fillColor: "rgba(239, 68, 68, 0.22)", // Red transparent
     strokeColor: "#EF4444",
+    photoUri: DISASTER_CATEGORY_PHOTOS.flood,
   },
   {
     id: "zone_payung_pujon_longsor",
@@ -42,6 +55,7 @@ export const MALANG_DISASTER_ZONES: DisasterHazardZone[] = [
     emergencyContact: "Posko Siaga Pujon: (0341) 591113",
     fillColor: "rgba(220, 38, 38, 0.28)", // Dark Red transparent
     strokeColor: "#DC2626",
+    photoUri: DISASTER_CATEGORY_PHOTOS.landslide,
   },
   {
     id: "zone_soehat_genangan",
@@ -60,6 +74,7 @@ export const MALANG_DISASTER_ZONES: DisasterHazardZone[] = [
     emergencyContact: "Dinas PU Kota Malang: (0341) 560000",
     fillColor: "rgba(245, 158, 11, 0.22)", // Orange transparent
     strokeColor: "#F59E0B",
+    photoUri: DISASTER_CATEGORY_PHOTOS.flood,
   },
   {
     id: "zone_tlogomas_erosi",
@@ -78,6 +93,7 @@ export const MALANG_DISASTER_ZONES: DisasterHazardZone[] = [
     emergencyContact: "Call Center 112 Kota Malang",
     fillColor: "rgba(234, 88, 12, 0.24)", // Dark Orange transparent
     strokeColor: "#EA580C",
+    photoUri: DISASTER_CATEGORY_PHOTOS["road-damage"],
   },
   {
     id: "zone_veteran_pohon_tumbang",
@@ -96,5 +112,6 @@ export const MALANG_DISASTER_ZONES: DisasterHazardZone[] = [
     emergencyContact: "DLH Kota Malang: (0341) 366385",
     fillColor: "rgba(234, 179, 8, 0.22)", // Amber transparent
     strokeColor: "#EAB308",
+    photoUri: DISASTER_CATEGORY_PHOTOS["street-light"],
   },
 ];
