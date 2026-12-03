@@ -4,7 +4,7 @@
  * Role: Anggota 2 (Lead Frontend & Performance Specialist)
  */
 
-import React, { useState, memo } from "react";
+import React, { useEffect, useState, memo } from "react";
 import {
   Modal,
   StyleSheet,
@@ -18,10 +18,13 @@ import {
   ScrollView,
 } from "react-native";
 import { supabaseAuthService } from "../../services/supabase/supabaseAuthService";
+import { DEFAULT_ADMIN_ACCOUNT } from "../../utils/adminAuth";
+
+export type AuthModalMode = "login" | "register" | "forgot" | "admin_login";
 
 interface AuthModalProps {
   visible: boolean;
-  initialMode?: "login" | "register" | "forgot";
+  initialMode?: AuthModalMode;
   onClose: () => void;
   onSuccess?: () => void;
 }
@@ -32,7 +35,7 @@ export const AuthModal = memo(function AuthModal({
   onClose,
   onSuccess,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<"login" | "register" | "forgot">(initialMode);
+  const [mode, setMode] = useState<AuthModalMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -40,6 +43,15 @@ export const AuthModal = memo(function AuthModal({
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Sinkronisasi initialMode setiap kali modal dibuka agar tombol Masuk / Daftar / Portal Admin selalu tepat
+  useEffect(() => {
+    if (visible) {
+      setMode(initialMode);
+      setErrorMessage(null);
+      setSuccessMessage(null);
+    }
+  }, [visible, initialMode]);
 
   const handleReset = () => {
     setEmail("");
@@ -68,6 +80,14 @@ export const AuthModal = memo(function AuthModal({
           onSuccess?.();
         } else {
           setErrorMessage(res.error || "Gagal masuk ke akun.");
+        }
+      } else if (mode === "admin_login") {
+        const res = await supabaseAuthService.signInAsAdmin(email, password);
+        if (res.success) {
+          handleClose();
+          onSuccess?.();
+        } else {
+          setErrorMessage(res.error || "Gagal masuk ke Portal Admin.");
         }
       } else if (mode === "register") {
         const res = await supabaseAuthService.signUp(email, password, fullName, phone);
@@ -117,6 +137,8 @@ export const AuthModal = memo(function AuthModal({
                     ? "Masuk Akun"
                     : mode === "register"
                     ? "Daftar Akun Warga"
+                    : mode === "admin_login"
+                    ? "🛡️ Portal Admin BPBD"
                     : "Lupa Kata Sandi"}
                 </Text>
                 <Text style={styles.modalSubtitle}>
@@ -124,6 +146,8 @@ export const AuthModal = memo(function AuthModal({
                     ? "Masuk untuk menyinkronkan laporan Anda"
                     : mode === "register"
                     ? "Buat akun untuk identitas pelaporan resmi"
+                    : mode === "admin_login"
+                    ? "Akses khusus verifikasi bencana & manajemen zona"
                     : "Masukkan email terdaftar untuk reset sandi"}
                 </Text>
               </View>
@@ -137,8 +161,8 @@ export const AuthModal = memo(function AuthModal({
               </TouchableOpacity>
             </View>
 
-            {/* Segmented Mode Selector */}
-            {mode !== "forgot" && (
+            {/* Segmented Mode Selector (Hanya untuk Login / Daftar Warga) */}
+            {mode !== "forgot" && mode !== "admin_login" && (
               <View style={styles.modeTabs}>
                 <TouchableOpacity
                   style={[styles.modeTab, mode === "login" && styles.modeTabActive]}
@@ -187,6 +211,31 @@ export const AuthModal = memo(function AuthModal({
               {successMessage && (
                 <View style={styles.successBox}>
                   <Text style={styles.successText}>{successMessage}</Text>
+                </View>
+              )}
+
+              {/* Panduan Kredensial Portal Admin */}
+              {mode === "admin_login" && (
+                <View style={styles.adminInfoBox}>
+                  <Text style={styles.adminInfoTitle}>Otorisasi Koordinator / Petugas</Text>
+                  <Text style={styles.adminInfoText}>
+                    Gunakan akun Admin terdaftar atau akun demo koordinator:{" "}
+                    {DEFAULT_ADMIN_ACCOUNT.email}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.adminQuickFillBtn}
+                    onPress={() => {
+                      setEmail(DEFAULT_ADMIN_ACCOUNT.email);
+                      setPassword(DEFAULT_ADMIN_ACCOUNT.password);
+                      setErrorMessage(null);
+                    }}
+                    disabled={loading}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.adminQuickFillText}>
+                      ⚡ Isi Kredensial Admin Default
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               )}
 
@@ -277,7 +326,11 @@ export const AuthModal = memo(function AuthModal({
 
               {/* Tombol Submit Utama */}
               <TouchableOpacity
-                style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
+                style={[
+                  styles.submitBtn,
+                  mode === "admin_login" && styles.submitBtnAdmin,
+                  loading && styles.submitBtnDisabled,
+                ]}
                 onPress={handleSubmit}
                 disabled={loading}
                 activeOpacity={0.8}
@@ -290,10 +343,47 @@ export const AuthModal = memo(function AuthModal({
                       ? "Masuk Sekarang"
                       : mode === "register"
                       ? "Daftar Akun"
+                      : mode === "admin_login"
+                      ? "Masuk Panel Admin"
                       : "Kirim Tautan Reset"}
                   </Text>
                 )}
               </TouchableOpacity>
+
+              {/* Tautan Pindah ke Portal Admin / Kembali ke Warga */}
+              {mode === "login" && (
+                <TouchableOpacity
+                  style={styles.adminSwitchBtn}
+                  onPress={() => {
+                    setMode("admin_login");
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                  }}
+                  disabled={loading}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.adminSwitchBtnText}>
+                    🛡️ Masuk sebagai Admin / Petugas BPBD
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              {mode === "admin_login" && (
+                <TouchableOpacity
+                  style={styles.adminSwitchBtn}
+                  onPress={() => {
+                    setMode("login");
+                    setEmail("");
+                    setPassword("");
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                  }}
+                  disabled={loading}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.adminSwitchBtnText}>← Kembali ke Masuk Akun Warga</Text>
+                </TouchableOpacity>
+              )}
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -460,5 +550,52 @@ const styles = StyleSheet.create({
     color: "#059669",
     fontSize: 12,
     lineHeight: 16,
+  },
+  adminInfoBox: {
+    backgroundColor: "#EEF2FF",
+    borderWidth: 1,
+    borderColor: "#C7D2FE",
+    borderRadius: 12,
+    padding: 11,
+    marginBottom: 14,
+  },
+  adminInfoTitle: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#312E81",
+    marginBottom: 3,
+  },
+  adminInfoText: {
+    fontSize: 11.5,
+    color: "#4338CA",
+    lineHeight: 16,
+  },
+  adminQuickFillBtn: {
+    marginTop: 8,
+    alignSelf: "flex-start",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#A5B4FC",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  adminQuickFillText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#4338CA",
+  },
+  submitBtnAdmin: {
+    backgroundColor: "#312E81",
+  },
+  adminSwitchBtn: {
+    paddingVertical: 8,
+    alignItems: "center",
+    marginTop: 2,
+  },
+  adminSwitchBtnText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#4338CA",
   },
 });

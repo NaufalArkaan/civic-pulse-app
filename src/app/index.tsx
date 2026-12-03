@@ -44,14 +44,34 @@ import { DisasterHazardZone } from "../types/geofence";
 import { MALANG_DISASTER_ZONES } from "../constants/disasterZones";
 import { buildHazardZonesFromReports, convertReportToHazardZone } from "../utils/geofence";
 import { getReportPhotoUri, DISASTER_CATEGORY_PHOTOS } from "../utils/reportMedia";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { supabaseAuthService } from "../services/supabase/supabaseAuthService";
+import {
+  geofenceConfigService,
+  GeofenceConfigSnapshot,
+} from "../services/geofence/geofenceConfigService";
 
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const params = useLocalSearchParams<{
+    focusLat?: string;
+    focusLng?: string;
+    focusZoneId?: string;
+  }>();
   const mapRef = useRef<MapView>(null);
   const { centeredContainerStyle } = useResponsiveLayout();
+
+  // Sinkronisasi konfigurasi zona aktif/nonaktif dari Panel Admin
+  const [geofenceConfig, setGeofenceConfig] = useState<GeofenceConfigSnapshot>(() =>
+    geofenceConfigService.getSnapshot()
+  );
+
+  useEffect(() => {
+    return geofenceConfigService.subscribe((snap) => {
+      setGeofenceConfig(snap);
+    });
+  }, []);
 
   // Sumber data terpadu untuk marker peta
   const [mapReports, setMapReports] = useState<CivicReport[]>(() => {
@@ -84,10 +104,14 @@ export default function MapScreen() {
   const [selectedHazardZone, setSelectedHazardZone] = useState<DisasterHazardZone | null>(null);
 
   // Menggabungkan zona rawan referensi statis Malang Raya dengan zona geofencing dinamis dari laporan bencana warga
+  // lalu menyaring zona yang dinonaktifkan oleh Admin
   const combinedHazardZones = useMemo(() => {
+    const disabledSet = new Set(geofenceConfig.disabledZoneIds);
     const dynamicZones = buildHazardZonesFromReports(mapReports);
-    return [...MALANG_DISASTER_ZONES, ...dynamicZones];
-  }, [mapReports]);
+    return [...MALANG_DISASTER_ZONES, ...dynamicZones].filter(
+      (z) => !disabledSet.has(z.id)
+    );
+  }, [mapReports, geofenceConfig.disabledZoneIds]);
 
   const handleCreateReport = useCallback(
     async (newReport: Omit<Report, "id" | "createdAt" | "updatedAt">) => {
@@ -134,6 +158,27 @@ export default function MapScreen() {
   });
 
   const hasAutoCenteredRef = useRef<boolean>(false);
+
+  // Fokus kamera peta jika diarahkan dari Panel Admin ("Lihat di Peta")
+  useEffect(() => {
+    const lat = params.focusLat ? Number(params.focusLat) : NaN;
+    const lng = params.focusLng ? Number(params.focusLng) : NaN;
+    if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+      hasAutoCenteredRef.current = true;
+      const timer = setTimeout(() => {
+        mapRef.current?.animateToRegion(
+          {
+            latitude: lat,
+            longitude: lng,
+            latitudeDelta: 0.012,
+            longitudeDelta: 0.012,
+          },
+          MAP_CONFIG.recenterAnimationDurationMs
+        );
+      }, 250);
+      return () => clearTimeout(timer);
+    }
+  }, [params.focusLat, params.focusLng]);
 
   useEffect(() => {
     if (userLocation && !hasAutoCenteredRef.current) {
@@ -289,7 +334,7 @@ export default function MapScreen() {
         {/* Layer Lingkaran Geofencing Area Rawan Bencana (SDG 11) */}
         <GeofenceOverlay
           zones={disasterZones}
-          visible={isGeofenceLayerVisible}
+          visible={isGeofenceLayerVisible && geofenceConfig.isGlobalLayerVisible}
           onSelectZone={(zone) => setSelectedHazardZone(zone)}
         />
       </CivicMap>
@@ -313,8 +358,14 @@ export default function MapScreen() {
           onRecenter={handleRecenter}
           isRecenterDisabled={!userLocation && locationStatus === "loading"}
           onOpenSettings={handleOpenSettings}
-          isGeofenceVisible={isGeofenceLayerVisible}
-          onToggleGeofence={toggleGeofenceLayer}
+          isGeofenceVisible={isGeofenceLayerVisible && geofenceConfig.isGlobalLayerVisible}
+          onToggleGeofence={() => {
+            if (!geofenceConfig.isGlobalLayerVisible) {
+              geofenceConfigService.setGlobalLayerVisible(true);
+            } else {
+              toggleGeofenceLayer();
+            }
+          }}
         />
 
         {/* Status Sensor Lokasi */}

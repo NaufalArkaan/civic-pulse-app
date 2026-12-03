@@ -5,7 +5,7 @@
  */
 
 import { BehaviorSubject, Observable } from "rxjs";
-import { Report, ReportStatus } from "../../types/report";
+import { CivicReportSeverity, Report, ReportStatus } from "../../types/report";
 import { RepositoryResult, SyncState } from "../../types/sync";
 import { SearchCriteria, normalizeQuery } from "../../types/search";
 import { reportCacheRepository } from "../database/reportCacheRepository";
@@ -275,13 +275,16 @@ export class ReportRepository {
   }
 
   /**
-   * Memperbarui status laporan (Verifikasi -> Proses -> Selesai)
+   * Memperbarui status laporan (Verifikasi -> Proses -> Selesai / Tolak).
+   * Dibatasi secara ketat hanya untuk Admin / Petugas BPBD.
    */
   async updateReportStatus(
     reportId: string,
     newStatus: ReportStatus,
-    actorRole: UserRole = "field_officer"
+    actorRole?: UserRole
   ): Promise<MutationRepositoryResult<Report>> {
+    const resolvedRole: UserRole = actorRole ?? supabaseAuthService.getDomainRole();
+
     let existing =
       this.localOverrides.get(reportId) ||
       (await reportCacheRepository.getReportById(reportId));
@@ -294,8 +297,8 @@ export class ReportRepository {
       };
     }
 
-    // Validasi otoritatif transisi status
-    const transitionCheck = validateStatusTransition(existing.status, newStatus, actorRole);
+    // Validasi otoritatif transisi status & otorisasi peran (Admin/Petugas)
+    const transitionCheck = validateStatusTransition(existing.status, newStatus, resolvedRole);
     if (!transitionCheck.valid) {
       return {
         success: false,
@@ -377,9 +380,123 @@ export class ReportRepository {
   }
 
   /**
-   * Menghapus laporan (soft delete)
+   * Mengubah tingkat urgensi laporan (Severity Override — khusus Admin).
+   * Memperbarui warna & radius geofencing di peta secara otomatis.
    */
-  async deleteReport(reportId: string): Promise<RepositoryResult<void>> {
+  async updateReportSeverity(
+    reportId: string,
+    newSeverity: CivicReportSeverity
+  ): Promise<MutationRepositoryResult<Report>> {
+    if (!supabaseAuthService.isAdmin()) {
+      return {
+        success: false,
+        data: null,
+        error: "Hanya Admin yang berwenang mengubah tingkat urgensi bencana.",
+      };
+    }
+
+    const existing =
+      this.localOverrides.get(reportId) ||
+      (await reportCacheRepository.getReportById(reportId));
+
+    if (!existing) {
+      return {
+        success: false,
+        data: null,
+        error: "Laporan tidak ditemukan di pangkalan data.",
+      };
+    }
+
+    if (existing.severity === newSeverity) {
+      return {
+        success: true,
+        data: existing,
+        error: null,
+        syncOutcome: "updated_local",
+      };
+    }
+
+    const now = new Date().toISOString();
+    const updated: Report = {
+      ...existing,
+      severity: newSeverity,
+      updatedAt: now,
+    };
+
+    this.localOverrides.set(reportId, updated);
+    await reportCacheRepository.upsertReport(updated);
+
+    const idempotencyKey = `idemp_severity_${reportId}_${newSeverity}_${Date.now()}`;
+    const isOnline = networkService.getNetworkState().status === "online";
+
+    if (isOnline && supabaseRestClient.isReady()) {
+      const remoteRes = await supabaseRestClient.updateReportSeverityRemote(
+        reportId,
+        newSeverity,
+        now
+      );
+
+      if (remoteRes.confirmed) {
+        return {
+          success: true,
+          data: updated,
+          error: null,
+          isFromCache: false,
+          syncOutcome: "confirmed_remote",
+        };
+      }
+
+      await outboxRepository.enqueueOperation(
+        "UPDATE_REPORT",
+        { id: reportId, severity: newSeverity, updatedAt: now },
+        idempotencyKey
+      );
+      return {
+        success: true,
+        data: updated,
+        error: null,
+        isFromCache: false,
+        syncOutcome: "updated_local",
+      };
+    }
+
+    if (!isOnline) {
+      await outboxRepository.enqueueOperation(
+        "UPDATE_REPORT",
+        { id: reportId, severity: newSeverity, updatedAt: now },
+        idempotencyKey
+      );
+      this.syncStateSubject.next("pending");
+      return {
+        success: true,
+        data: updated,
+        error: null,
+        isFromCache: true,
+        syncOutcome: "queued_offline",
+      };
+    }
+
+    return {
+      success: true,
+      data: updated,
+      error: null,
+      isFromCache: false,
+      syncOutcome: "updated_local",
+    };
+  }
+
+  /**
+   * Menghapus laporan (Soft Delete / Moderasi Spam — khusus Admin)
+   */
+  async deleteReport(reportId: string): Promise<MutationRepositoryResult<void>> {
+    if (!supabaseAuthService.isAdmin()) {
+      return {
+        success: false,
+        data: null,
+        error: "Hanya Admin yang berwenang menghapus atau mengarsipkan laporan.",
+      };
+    }
+
     const existing =
       this.localOverrides.get(reportId) ||
       (await reportCacheRepository.getReportById(reportId));
@@ -392,18 +509,66 @@ export class ReportRepository {
       };
     }
 
+    const now = new Date().toISOString();
     const deletedReport: Report = {
       ...existing,
-      deletedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      deletedAt: now,
+      updatedAt: now,
     };
     this.localOverrides.set(reportId, deletedReport);
     await reportCacheRepository.deleteReport(reportId);
+
+    const idempotencyKey = `idemp_delete_${reportId}_${Date.now()}`;
+    const isOnline = networkService.getNetworkState().status === "online";
+
+    if (isOnline && supabaseRestClient.isReady()) {
+      const remoteRes = await supabaseRestClient.softDeleteReportRemote(reportId, now);
+      if (remoteRes.confirmed) {
+        return {
+          success: true,
+          data: null,
+          error: null,
+          isFromCache: false,
+          syncOutcome: "confirmed_remote",
+        };
+      }
+
+      await outboxRepository.enqueueOperation(
+        "DELETE_REPORT",
+        { id: reportId, deletedAt: now },
+        idempotencyKey
+      );
+      return {
+        success: true,
+        data: null,
+        error: null,
+        isFromCache: false,
+        syncOutcome: "updated_local",
+      };
+    }
+
+    if (!isOnline) {
+      await outboxRepository.enqueueOperation(
+        "DELETE_REPORT",
+        { id: reportId, deletedAt: now },
+        idempotencyKey
+      );
+      this.syncStateSubject.next("pending");
+      return {
+        success: true,
+        data: null,
+        error: null,
+        isFromCache: true,
+        syncOutcome: "queued_offline",
+      };
+    }
 
     return {
       success: true,
       data: null,
       error: null,
+      isFromCache: false,
+      syncOutcome: "updated_local",
     };
   }
 
@@ -473,6 +638,21 @@ export class ReportRepository {
               op.payload.id,
               op.payload.status,
               op.payload.updatedAt || new Date().toISOString()
+            );
+          }
+        } else if (op.type === "UPDATE_REPORT" || op.operation_type === "UPDATE_REPORT") {
+          if (supabaseRestClient.isReady() && op.payload?.id && op.payload?.severity) {
+            await supabaseRestClient.updateReportSeverityRemote(
+              op.payload.id,
+              op.payload.severity,
+              op.payload.updatedAt || new Date().toISOString()
+            );
+          }
+        } else if (op.type === "DELETE_REPORT" || op.operation_type === "DELETE_REPORT") {
+          if (supabaseRestClient.isReady() && op.payload?.id) {
+            await supabaseRestClient.softDeleteReportRemote(
+              op.payload.id,
+              op.payload.deletedAt || new Date().toISOString()
             );
           }
         }

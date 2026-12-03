@@ -18,12 +18,14 @@
  * - Memperhitungkan safe area insets agar tidak bertabrakan dengan navigation bar Android.
  */
 
-import React, { memo } from "react";
+import React, { memo, useEffect, useState } from "react";
 import { StyleSheet, View, Text, TouchableOpacity } from "react-native";
 import { useRouter, usePathname } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { supabaseAuthService } from "../../services/supabase/supabaseAuthService";
+import { isAdminRole } from "../../utils/adminAuth";
 
-export type NavTabId = "map" | "reports" | "vault" | "profile";
+export type NavTabId = "map" | "reports" | "vault" | "admin" | "profile";
 
 interface NavItem {
   id: NavTabId;
@@ -58,6 +60,13 @@ const NAV_ITEMS: NavItem[] = [
     a11yLabel: "Buka Profil Pengguna dan Pengaturan Akun",
   },
 ];
+
+const ADMIN_NAV_ITEM: NavItem = {
+  id: "admin",
+  label: "Admin",
+  route: "/admin",
+  a11yLabel: "Buka Panel Admin Moderasi Bencana dan Zona Bahaya",
+};
 
 interface FloatingNavBarProps {
   currentTab?: NavTabId;
@@ -142,17 +151,49 @@ function ProfileOutlineIcon({ color, active }: { color: string; active?: boolean
   );
 }
 
+function AdminOutlineIcon({ color, active }: { color: string; active?: boolean }) {
+  return (
+    <View style={iconStyles.iconBox}>
+      <View
+        style={[
+          iconStyles.adminBadgeOuter,
+          {
+            borderColor: color,
+            backgroundColor: active ? "rgba(67, 56, 202, 0.14)" : "transparent",
+          },
+        ]}
+      >
+        <View style={[iconStyles.adminCheckBar, { backgroundColor: color }]} />
+        <View style={[iconStyles.adminCheckDot, { backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+}
+
 export const FloatingNavBar = memo(function FloatingNavBar({
   currentTab,
 }: FloatingNavBarProps) {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => supabaseAuthService.isAdmin());
+
+  useEffect(() => {
+    const unsub = supabaseAuthService.onAuthStateChange((user) => {
+      setIsAdmin(!user.isGuest && isAdminRole(user.role));
+    });
+    return unsub;
+  }, []);
+
+  const visibleItems = isAdmin
+    ? [...NAV_ITEMS.slice(0, 3), ADMIN_NAV_ITEM, NAV_ITEMS[3]]
+    : NAV_ITEMS;
 
   const getActiveTab = (): NavTabId => {
     if (currentTab) return currentTab;
     if (pathname === "/reports") return "reports";
     if (pathname === "/vault") return "vault";
+    if (pathname === "/admin") return "admin";
     if (pathname === "/profile") return "profile";
     return "map";
   };
@@ -165,7 +206,7 @@ export const FloatingNavBar = memo(function FloatingNavBar({
   };
 
   const renderIcon = (id: NavTabId, active: boolean) => {
-    const iconColor = active ? "#2563EB" : "#64748B";
+    const iconColor = active ? (id === "admin" ? "#4338CA" : "#2563EB") : "#64748B";
     switch (id) {
       case "map":
         return <MapOutlineIcon color={iconColor} active={active} />;
@@ -173,6 +214,8 @@ export const FloatingNavBar = memo(function FloatingNavBar({
         return <ReportOutlineIcon color={iconColor} active={active} />;
       case "vault":
         return <VaultOutlineIcon color={iconColor} active={active} />;
+      case "admin":
+        return <AdminOutlineIcon color={iconColor} active={active} />;
       case "profile":
         return <ProfileOutlineIcon color={iconColor} active={active} />;
     }
@@ -182,14 +225,18 @@ export const FloatingNavBar = memo(function FloatingNavBar({
 
   return (
     <View style={[styles.floatingContainer, { bottom: bottomOffset }]} pointerEvents="box-none">
-      <View style={styles.pillCapsule}>
-        {NAV_ITEMS.map((item) => {
+      <View style={[styles.pillCapsule, isAdmin && styles.pillCapsuleCompact]}>
+        {visibleItems.map((item) => {
           const isActive = activeTab === item.id;
 
           return (
             <TouchableOpacity
               key={item.id}
-              style={[styles.navTab, isActive && styles.navTabActive]}
+              style={[
+                styles.navTab,
+                isAdmin && styles.navTabCompact,
+                isActive && (item.id === "admin" ? styles.navTabActiveAdmin : styles.navTabActive),
+              ]}
               onPress={() => handleNavigate(item)}
               activeOpacity={0.75}
               hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
@@ -201,7 +248,10 @@ export const FloatingNavBar = memo(function FloatingNavBar({
                 {renderIcon(item.id, isActive)}
               </View>
               <Text
-                style={[styles.navLabel, isActive && styles.navLabelActive]}
+                style={[
+                  styles.navLabel,
+                  isActive && (item.id === "admin" ? styles.navLabelActiveAdmin : styles.navLabelActive),
+                ]}
                 numberOfLines={1}
               >
                 {item.label}
@@ -280,6 +330,25 @@ const iconStyles = StyleSheet.create({
     borderLeftWidth: 1.6,
     borderRightWidth: 1.6,
   },
+  adminBadgeOuter: {
+    width: 15,
+    height: 15,
+    borderRadius: 4,
+    borderWidth: 1.8,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+  },
+  adminCheckBar: {
+    width: 7,
+    height: 2,
+    borderRadius: 1,
+  },
+  adminCheckDot: {
+    width: 4,
+    height: 2,
+    borderRadius: 1,
+  },
 });
 
 const styles = StyleSheet.create({
@@ -307,6 +376,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
+  pillCapsuleCompact: {
+    paddingHorizontal: 6,
+    gap: 1,
+  },
   navTab: {
     flexDirection: "column",
     alignItems: "center",
@@ -316,8 +389,15 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     minWidth: 54,
   },
+  navTabCompact: {
+    paddingHorizontal: 9,
+    minWidth: 50,
+  },
   navTabActive: {
     backgroundColor: "#EFF6FF", // Soft light blue pill
+  },
+  navTabActiveAdmin: {
+    backgroundColor: "#EEF2FF",
   },
   iconContainer: {
     width: 22,
@@ -334,6 +414,10 @@ const styles = StyleSheet.create({
   },
   navLabelActive: {
     color: "#2563EB",
+    fontWeight: "700",
+  },
+  navLabelActiveAdmin: {
+    color: "#4338CA",
     fontWeight: "700",
   },
 });

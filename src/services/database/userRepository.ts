@@ -7,6 +7,7 @@
 import { databaseManager } from "./database";
 import { getDatabase as getSqliteDb } from "./sqliteDatabase";
 import { hashPassword, verifyPassword } from "../../utils/authSecurity";
+import { normalizeAppRole } from "../../utils/adminAuth";
 import { generateUUID } from "../../utils/syncUtils";
 import { AuthUser } from "../supabase/supabaseAuthService";
 
@@ -43,13 +44,13 @@ export class UserRepository {
     password: string;
     fullName: string;
     phone?: string | null;
-    role?: "citizen" | "officer";
+    role?: "citizen" | "officer" | "admin";
     syncedAt?: string | null;
   }): Promise<{ success: boolean; user?: AuthUser; error?: string }> {
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanName = input.fullName.trim() || "Warga Terdaftar";
     const cleanPhone = input.phone?.trim() || null;
-    const role = input.role || "citizen";
+    const role = normalizeAppRole(input.role, cleanEmail);
 
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return { success: false, error: "Alamat email tidak valid." };
@@ -76,7 +77,7 @@ export class UserRepository {
             email: existing.email,
             fullName: existing.full_name,
             phone: existing.phone,
-            role: existing.role === "officer" ? "officer" : "citizen",
+            role: normalizeAppRole(existing.role, existing.email),
             isGuest: false,
             createdAt: existing.created_at,
           };
@@ -129,13 +130,13 @@ export class UserRepository {
     passwordHash?: string;
     fullName: string;
     phone?: string | null;
-    role?: "citizen" | "officer";
+    role?: "citizen" | "officer" | "admin";
     syncedAt?: string | null;
   }): Promise<{ success: boolean; user?: AuthUser; error?: string }> {
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanName = input.fullName.trim() || "Warga Terdaftar";
     const cleanPhone = input.phone?.trim() || null;
-    const role = input.role || "citizen";
+    const role = normalizeAppRole(input.role, cleanEmail);
     const now = new Date().toISOString();
 
     try {
@@ -242,7 +243,7 @@ export class UserRepository {
         email: userRecord.email,
         fullName: userRecord.full_name,
         phone: userRecord.phone,
-        role: userRecord.role === "officer" ? "officer" : "citizen",
+        role: normalizeAppRole(userRecord.role, userRecord.email),
         isGuest: false,
         createdAt: userRecord.created_at,
       };
@@ -273,7 +274,7 @@ export class UserRepository {
         email: row.email,
         fullName: row.full_name,
         phone: row.phone,
-        role: row.role === "officer" ? "officer" : "citizen",
+        role: normalizeAppRole(row.role, row.email),
         isGuest: false,
         createdAt: row.created_at,
       };
@@ -299,7 +300,7 @@ export class UserRepository {
         email: row.email,
         fullName: row.full_name,
         phone: row.phone,
-        role: row.role === "officer" ? "officer" : "citizen",
+        role: normalizeAppRole(row.role, row.email),
         isGuest: false,
         createdAt: row.created_at,
       };

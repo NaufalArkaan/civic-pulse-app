@@ -152,6 +152,21 @@ export class ReportSearchService {
   }
 
   /**
+   * Menghapus item laporan dari stream secara instan (<16ms) setelah moderasi soft-delete Admin
+   */
+  applyImmediateReportDelete(reportId: string): void {
+    const currentState = this.resultsSubject.value;
+    const nextReports = currentState.reports.filter((r) => r.id !== reportId);
+
+    this.resultsSubject.next({
+      ...currentState,
+      reports: nextReports,
+      loading: false,
+      error: null,
+    });
+  }
+
+  /**
    * Stream observable hasil pencarian reaktif untuk dikonsumsi UI
    */
   get searchResults$(): Observable<SearchResultsState> {

@@ -15,13 +15,21 @@
 import { secureStorage } from "../secure/secureStorage";
 import { SECURE_STORAGE_KEYS } from "../../types/secure";
 import { userRepository } from "../database/userRepository";
+import {
+  DEFAULT_ADMIN_ACCOUNT,
+  isAdminRole,
+  isOfficialAdminEmail,
+  mapAuthRoleToDomainRole,
+  normalizeAppRole,
+} from "../../utils/adminAuth";
+import type { UserRole } from "../../utils/supabaseSecurity";
 
 export interface AuthUser {
   id: string;
   email: string;
   fullName: string;
   phone?: string | null;
-  role: "guest" | "citizen" | "officer";
+  role: "guest" | "citizen" | "officer" | "admin";
   isGuest: boolean;
   createdAt?: string;
   isSyncedWithServer?: boolean;
@@ -75,8 +83,9 @@ class SupabaseAuthService {
 
         // 1. Periksa sesi lokal Civic Pulse (civic_session_<userId>_<timestamp>)
         if (token.startsWith("civic_session_")) {
-          const parts = token.replace("civic_session_", "").split("_");
-          const userId = parts[0];
+          const rawBody = token.slice("civic_session_".length);
+          const lastUnderscore = rawBody.lastIndexOf("_");
+          const userId = lastUnderscore > 0 ? rawBody.slice(0, lastUnderscore) : rawBody;
           if (userId) {
             const localUser = await userRepository.getUserById(userId);
             if (localUser) {
@@ -84,6 +93,26 @@ class SupabaseAuthService {
               this.currentSession = {
                 accessToken: token,
                 user: localUser,
+              };
+              this.isInitialized = true;
+              this.notifyListeners();
+              return this.currentUser;
+            }
+            // Fallback deterministik untuk sesi Admin bawaan jika SQLite belum menyimpan barisnya
+            if (userId === DEFAULT_ADMIN_ACCOUNT.id) {
+              const adminUser: AuthUser = {
+                id: DEFAULT_ADMIN_ACCOUNT.id,
+                email: DEFAULT_ADMIN_ACCOUNT.email,
+                fullName: DEFAULT_ADMIN_ACCOUNT.fullName,
+                phone: DEFAULT_ADMIN_ACCOUNT.phone,
+                role: "admin",
+                isGuest: false,
+                createdAt: new Date().toISOString(),
+              };
+              this.currentUser = adminUser;
+              this.currentSession = {
+                accessToken: token,
+                user: adminUser,
               };
               this.isInitialized = true;
               this.notifyListeners();
@@ -103,12 +132,15 @@ class SupabaseAuthService {
 
           if (verifyRes.ok) {
             const userData = await verifyRes.json();
+            const resolvedRole = normalizeAppRole(userData.user_metadata?.role, userData.email);
             this.currentUser = {
               id: userData.id,
               email: userData.email || "",
-              fullName: userData.user_metadata?.full_name || "Warga Terdaftar",
+              fullName:
+                userData.user_metadata?.full_name ||
+                (resolvedRole === "admin" ? DEFAULT_ADMIN_ACCOUNT.fullName : "Warga Terdaftar"),
               phone: userData.user_metadata?.phone || null,
-              role: (userData.user_metadata?.role as any) || "citizen",
+              role: resolvedRole,
               isGuest: false,
               createdAt: userData.created_at,
             };
@@ -134,6 +166,27 @@ class SupabaseAuthService {
 
   isGuest(): boolean {
     return this.currentUser.isGuest;
+  }
+
+  /**
+   * Memeriksa apakah akun aktif memiliki otorisasi Admin / Petugas BPBD
+   */
+  isAdmin(): boolean {
+    return !this.currentUser.isGuest && isAdminRole(this.currentUser.role);
+  }
+
+  /**
+   * Memeriksa apakah akun aktif diizinkan memverifikasi / mengubah status / moderasi laporan
+   */
+  canManageReports(): boolean {
+    return this.isAdmin();
+  }
+
+  /**
+   * Memetakan sesi aktif ke domain UserRole untuk state machine laporan
+   */
+  getDomainRole(): UserRole {
+    return mapAuthRoleToDomainRole(this.currentUser.role, this.currentUser.isGuest);
   }
 
   /**
@@ -295,12 +348,15 @@ class SupabaseAuthService {
 
       if (res.ok && (data.user || data.access_token)) {
         const userData = data.user || {};
+        const resolvedRole = normalizeAppRole(userData.user_metadata?.role, userData.email || cleanEmail);
         const authUser: AuthUser = {
           id: userData.id || userData.user_metadata?.sub || "user_" + Date.now(),
           email: userData.email || cleanEmail,
-          fullName: userData.user_metadata?.full_name || "Warga Terdaftar",
+          fullName:
+            userData.user_metadata?.full_name ||
+            (resolvedRole === "admin" ? DEFAULT_ADMIN_ACCOUNT.fullName : "Warga Terdaftar"),
           phone: userData.user_metadata?.phone || null,
-          role: (userData.user_metadata?.role as any) || "citizen",
+          role: resolvedRole,
           isGuest: false,
           createdAt: userData.created_at || new Date().toISOString(),
         };
@@ -312,7 +368,7 @@ class SupabaseAuthService {
           password: pass,
           fullName: authUser.fullName,
           phone: authUser.phone,
-          role: authUser.role === "officer" ? "officer" : "citizen",
+          role: resolvedRole,
           syncedAt: new Date().toISOString(),
         }).catch(() => {});
 
@@ -375,9 +431,179 @@ class SupabaseAuthService {
       return { success: true, user: this.currentUser };
     }
 
+    // 3. Cek kredensial resmi Admin bawaan jika login lewat form utama
+    if (
+      cleanEmail === DEFAULT_ADMIN_ACCOUNT.email &&
+      pass === DEFAULT_ADMIN_ACCOUNT.password
+    ) {
+      return this.activateBuiltInAdminSession();
+    }
+
     return {
       success: false,
       error: localAuth.error || "Email atau kata sandi tidak cocok. Harap periksa kembali.",
+    };
+  }
+
+  /**
+   * Aktivasi sesi Admin Koordinator BPBD bawaan secara aman di SQLite & Hardware Keystore
+   */
+  private async activateBuiltInAdminSession(): Promise<{
+    success: boolean;
+    user?: AuthUser;
+    error?: string;
+  }> {
+    const now = new Date().toISOString();
+    const adminUser: AuthUser = {
+      id: DEFAULT_ADMIN_ACCOUNT.id,
+      email: DEFAULT_ADMIN_ACCOUNT.email,
+      fullName: DEFAULT_ADMIN_ACCOUNT.fullName,
+      phone: DEFAULT_ADMIN_ACCOUNT.phone,
+      role: "admin",
+      isGuest: false,
+      createdAt: now,
+      isSyncedWithServer: true,
+    };
+
+    // Simpan ke SQLite lokal agar konsisten saat aplikasi dibuka kembali (tanpa menyentuh data warga)
+    await userRepository
+      .upsertUser({
+        id: adminUser.id,
+        email: adminUser.email,
+        password: DEFAULT_ADMIN_ACCOUNT.password,
+        fullName: adminUser.fullName,
+        phone: adminUser.phone,
+        role: "admin",
+        syncedAt: now,
+      })
+      .catch(() => {});
+
+    const sessionToken = `civic_session_${adminUser.id}_${Date.now()}`;
+    this.currentUser = adminUser;
+    this.currentSession = {
+      accessToken: sessionToken,
+      user: adminUser,
+    };
+
+    await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, sessionToken);
+    this.notifyListeners();
+    return { success: true, user: this.currentUser };
+  }
+
+  /**
+   * Login khusus Portal Admin / Petugas BPBD.
+   * Menolak akun warga biasa agar batas hak akses (RBAC) tetap ketat.
+   */
+  async signInAsAdmin(
+    email: string,
+    pass: string
+  ): Promise<{ success: boolean; user?: AuthUser; error?: string }> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, error: "Masukkan email Admin resmi." };
+    }
+    if (!pass) {
+      return { success: false, error: "Masukkan kata sandi Admin." };
+    }
+
+    // 1. Coba verifikasi ke Supabase GoTrue Auth terlebih dahulu
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=password`, {
+        method: "POST",
+        headers: {
+          apikey: this.anonKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: cleanEmail,
+          password: pass,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && (data.user || data.access_token)) {
+        const userData = data.user || {};
+        const rawRole = userData.user_metadata?.role;
+        if (!isAdminRole(rawRole) && !isOfficialAdminEmail(userData.email || cleanEmail)) {
+          return {
+            success: false,
+            error:
+              "Akun ini terdaftar sebagai Warga biasa dan tidak memiliki hak akses Admin. Silakan masuk melalui tab Masuk Warga.",
+          };
+        }
+
+        const resolvedRole = normalizeAppRole(rawRole || "admin", userData.email || cleanEmail);
+        const authUser: AuthUser = {
+          id: userData.id || DEFAULT_ADMIN_ACCOUNT.id,
+          email: userData.email || cleanEmail,
+          fullName: userData.user_metadata?.full_name || DEFAULT_ADMIN_ACCOUNT.fullName,
+          phone: userData.user_metadata?.phone || DEFAULT_ADMIN_ACCOUNT.phone,
+          role: resolvedRole,
+          isGuest: false,
+          createdAt: userData.created_at || new Date().toISOString(),
+          isSyncedWithServer: true,
+        };
+
+        await userRepository
+          .upsertUser({
+            id: authUser.id,
+            email: cleanEmail,
+            password: pass,
+            fullName: authUser.fullName,
+            phone: authUser.phone,
+            role: resolvedRole,
+            syncedAt: new Date().toISOString(),
+          })
+          .catch(() => {});
+
+        this.currentUser = authUser;
+        this.currentSession = {
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token,
+          user: authUser,
+        };
+
+        await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, data.access_token);
+        this.notifyListeners();
+        return { success: true, user: this.currentUser };
+      }
+    } catch {
+      // Lanjut ke verifikasi Admin lokal
+    }
+
+    // 2. Cek kredensial Admin Koordinator BPBD bawaan
+    if (
+      cleanEmail === DEFAULT_ADMIN_ACCOUNT.email &&
+      pass === DEFAULT_ADMIN_ACCOUNT.password
+    ) {
+      return this.activateBuiltInAdminSession();
+    }
+
+    // 3. Cek database lokal jika ada akun officer/admin tersimpan
+    const localAuth = await userRepository.authenticateUser(cleanEmail, pass);
+    if (localAuth.success && localAuth.user) {
+      if (!isAdminRole(localAuth.user.role)) {
+        return {
+          success: false,
+          error:
+            "Akun ini terdaftar sebagai Warga biasa dan tidak memiliki otorisasi Admin.",
+        };
+      }
+
+      const sessionToken = `civic_session_${localAuth.user.id}_${Date.now()}`;
+      this.currentUser = localAuth.user;
+      this.currentSession = {
+        accessToken: sessionToken,
+        user: localAuth.user,
+      };
+      await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, sessionToken);
+      this.notifyListeners();
+      return { success: true, user: this.currentUser };
+    }
+
+    return {
+      success: false,
+      error: "Kredensial Admin tidak valid. Periksa kembali email dan kata sandi Admin.",
     };
   }
 

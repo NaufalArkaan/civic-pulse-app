@@ -25,22 +25,27 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FloatingNavBar } from "../components/common";
-import { AuthModal } from "../components/auth/AuthModal";
+import { AuthModal, AuthModalMode } from "../components/auth/AuthModal";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
 import { secureStorage } from "../services/secure/secureStorage";
 import { SECURE_STORAGE_KEYS } from "../types/secure";
 import { maskNIK } from "../utils/fileValidation";
+import { isAdminRole } from "../utils/adminAuth";
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { centeredContainerStyle } = useResponsiveLayout();
 
   const [authUser, setAuthUser] = useState<AuthUser>(supabaseAuthService.getCurrentUser());
   const [isAuthModalVisible, setIsAuthModalVisible] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<"login" | "register">("login");
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>("login");
+
+  const isAdmin = !authUser.isGuest && isAdminRole(authUser.role);
 
   // Identitas Pelapor Lokal
   const [storedNIK, setStoredNIK] = useState<string | null>(null);
@@ -101,7 +106,7 @@ export default function ProfileScreen() {
     void loadStoredNIK();
   }, []);
 
-  const handleOpenAuth = (mode: "login" | "register") => {
+  const handleOpenAuth = (mode: AuthModalMode) => {
     setAuthModalMode(mode);
     setIsAuthModalVisible(true);
   };
@@ -179,8 +184,16 @@ export default function ProfileScreen() {
           {/* A. Kartu Informasi Akun */}
           <View style={styles.accountCard}>
             <View style={styles.avatarRow}>
-              <View style={[styles.avatarCircle, authUser.isGuest && styles.avatarGuest]}>
-                <Text style={styles.avatarText}>{authUser.isGuest ? "G" : initialLetters}</Text>
+              <View
+                style={[
+                  styles.avatarCircle,
+                  authUser.isGuest && styles.avatarGuest,
+                  isAdmin && styles.avatarAdmin,
+                ]}
+              >
+                <Text style={styles.avatarText}>
+                  {authUser.isGuest ? "G" : isAdmin ? "🛡️" : initialLetters}
+                </Text>
               </View>
 
               <View style={styles.accountMeta}>
@@ -195,22 +208,40 @@ export default function ProfileScreen() {
                     styles.accountStatusBadge,
                     authUser.isGuest
                       ? styles.statusBadgeGuest
+                      : isAdmin
+                      ? styles.statusBadgeAdmin
                       : styles.statusBadgeRegistered,
                   ]}
                 >
                   <View
                     style={[
                       styles.statusDot,
-                      { backgroundColor: authUser.isGuest ? "#D97706" : "#059669" },
+                      {
+                        backgroundColor: authUser.isGuest
+                          ? "#D97706"
+                          : isAdmin
+                          ? "#4338CA"
+                          : "#059669",
+                      },
                     ]}
                   />
                   <Text
                     style={[
                       styles.statusText,
-                      { color: authUser.isGuest ? "#D97706" : "#059669" },
+                      {
+                        color: authUser.isGuest
+                          ? "#D97706"
+                          : isAdmin
+                          ? "#4338CA"
+                          : "#059669",
+                      },
                     ]}
                   >
-                    {authUser.isGuest ? "Tamu" : "Warga Terverifikasi"}
+                    {authUser.isGuest
+                      ? "Tamu (Read-Only)"
+                      : isAdmin
+                      ? "Admin / Koordinator BPBD"
+                      : "Warga Terverifikasi"}
                   </Text>
                 </View>
               </View>
@@ -239,28 +270,52 @@ export default function ProfileScreen() {
                     <Text style={styles.guestRegisterBtnText}>Buat Akun</Text>
                   </TouchableOpacity>
                 </View>
-              </View>
-            ) : (
-              <View style={styles.syncCardRow}>
-                <TouchableOpacity
-                  style={styles.syncSupabaseBtn}
-                  onPress={handleSyncToSupabase}
-                  disabled={isSyncingSupabase}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.syncSupabaseBtnText}>
-                    {isSyncingSupabase ? "Menyelaraskan..." : "☁️ Sinkronkan ke Supabase"}
-                  </Text>
-                </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.signOutHeaderBtn}
-                  onPress={handleLogout}
-                  disabled={loading}
+                  style={styles.adminPortalLinkBtn}
+                  onPress={() => handleOpenAuth("admin_login")}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.signOutHeaderBtnText}>Keluar Akun</Text>
+                  <Text style={styles.adminPortalLinkText}>
+                    🛡️ Masuk Portal Admin / Petugas BPBD
+                  </Text>
                 </TouchableOpacity>
+              </View>
+            ) : (
+              <View>
+                {isAdmin && (
+                  <TouchableOpacity
+                    style={styles.openAdminPanelBtn}
+                    onPress={() => router.push("/admin" as any)}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.openAdminPanelBtnText}>
+                      🛡️ Buka Panel Admin & Moderasi Bencana →
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                <View style={styles.syncCardRow}>
+                  <TouchableOpacity
+                    style={styles.syncSupabaseBtn}
+                    onPress={handleSyncToSupabase}
+                    disabled={isSyncingSupabase}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.syncSupabaseBtnText}>
+                      {isSyncingSupabase ? "Menyelaraskan..." : "☁️ Sinkronkan ke Supabase"}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.signOutHeaderBtn}
+                    onPress={handleLogout}
+                    disabled={loading}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.signOutHeaderBtnText}>Keluar Akun</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
           </View>
@@ -481,6 +536,9 @@ const styles = StyleSheet.create({
   avatarGuest: {
     backgroundColor: "#64748B",
   },
+  avatarAdmin: {
+    backgroundColor: "#312E81",
+  },
   avatarText: {
     fontSize: 19,
     fontWeight: "800",
@@ -514,6 +572,38 @@ const styles = StyleSheet.create({
   },
   statusBadgeRegistered: {
     backgroundColor: "#ECFDF5",
+  },
+  statusBadgeAdmin: {
+    backgroundColor: "#EEF2FF",
+  },
+  adminPortalLinkBtn: {
+    marginTop: 10,
+    backgroundColor: "#EEF2FF",
+    borderWidth: 1,
+    borderColor: "#C7D2FE",
+    borderRadius: 12,
+    paddingVertical: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  adminPortalLinkText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#312E81",
+  },
+  openAdminPanelBtn: {
+    marginTop: 14,
+    backgroundColor: "#312E81",
+    borderRadius: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  openAdminPanelBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#FFFFFF",
   },
   statusDot: {
     width: 6,

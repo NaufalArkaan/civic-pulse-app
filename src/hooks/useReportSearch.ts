@@ -10,7 +10,7 @@ import { reportRealtimeService } from "../services/reports/reportRealtimeService
 import { reportRepository } from "../services/reports/reportRepository";
 import { reportSearchService } from "../services/reports/reportSearchService";
 import { NetworkState } from "../types/network";
-import { CivicReportCategory, Report, ReportStatus } from "../types/report";
+import { CivicReportCategory, CivicReportSeverity, Report, ReportStatus } from "../types/report";
 import { SearchResultsState } from "../types/search";
 import { SyncState } from "../types/sync";
 
@@ -129,6 +129,25 @@ export function useReportSearch() {
     [],
   );
 
+  const updateReportSeverity = useCallback(
+    async (id: string, severity: CivicReportSeverity) => {
+      const res = await reportRepository.updateReportSeverity(id, severity);
+      if (res.success && res.data) {
+        reportSearchService.applyImmediateReportUpdate(res.data);
+      }
+      return res;
+    },
+    [],
+  );
+
+  const deleteReport = useCallback(async (id: string) => {
+    const res = await reportRepository.deleteReport(id);
+    if (res.success) {
+      reportSearchService.applyImmediateReportDelete(id);
+    }
+    return res;
+  }, []);
+
   const processOutbox = useCallback(async () => {
     const count = await reportRepository.processOutbox();
     reportSearchService.refresh();
@@ -184,6 +203,8 @@ export function useReportSearch() {
     refresh,
     createReport,
     updateReportStatus,
+    updateReportSeverity,
+    deleteReport,
     processOutbox,
     simulateIncomingReport,
   };

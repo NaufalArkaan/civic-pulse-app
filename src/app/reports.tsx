@@ -30,7 +30,8 @@ import { Report, ReportStatus } from "../types/report";
 import { useReportSearch } from "../hooks/useReportSearch";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { LAYOUT_CONSTRAINTS } from "../constants/breakpoints";
-import { supabaseAuthService } from "../services/supabase/supabaseAuthService";
+import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
+import { isAdminRole } from "../utils/adminAuth";
 import {
   getReportPhotoUri,
   isReportUsingVaultMedia,
@@ -102,6 +103,20 @@ export default function ReportsScreen() {
 
   // Filter lingkup laporan: Semua Laporan vs Laporan Saya
   const [scopeFilter, setScopeFilter] = useState<"all" | "my">("all");
+
+  // Status autentikasi reaktif untuk penegakan RBAC (hanya Admin yang dapat mengubah status bencana)
+  const [authUser, setAuthUser] = useState<AuthUser>(() =>
+    supabaseAuthService.getCurrentUser()
+  );
+
+  useEffect(() => {
+    const unsubscribe = supabaseAuthService.onAuthStateChange((user) => {
+      setAuthUser(user);
+    });
+    return unsubscribe;
+  }, []);
+
+  const isAdminUser = !authUser.isGuest && isAdminRole(authUser.role);
 
   // Guard pelaporan untuk warga belum terverifikasi (Mode Tamu / Read-Only)
   const handleOpenCreateReport = useCallback(() => {
@@ -207,6 +222,12 @@ export default function ReportsScreen() {
    */
   const handleUpdateStatus = useCallback(
     async (id: string, newStatus: ReportStatus) => {
+      if (!supabaseAuthService.isAdmin()) {
+        setToastType("error");
+        setToastMessage("Akses ditolak: Hanya Admin yang berwenang mengubah status laporan bencana.");
+        return;
+      }
+
       const statusNames: Record<ReportStatus, string> = {
         submitted: "Diajukan",
         verified: "Terverifikasi",
@@ -433,14 +454,14 @@ export default function ReportsScreen() {
               scopeFilter === "my"
                 ? reports.filter(
                     (r) =>
-                      r.reporterId === supabaseAuthService.getCurrentUser().id ||
-                      (r as any).reporter_id === supabaseAuthService.getCurrentUser().id
+                      r.reporterId === authUser.id ||
+                      (r as any).reporter_id === authUser.id
                   )
                 : reports
             }
             loading={loading}
             isFromCache={isFromCache}
-            onUpdateStatus={handleUpdateStatus}
+            onUpdateStatus={isAdminUser ? handleUpdateStatus : undefined}
             onPressItem={setSelectedReport}
             onResetFilters={handleResetFilters}
             ListHeaderComponent={listHeader}

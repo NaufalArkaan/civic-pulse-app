@@ -4,7 +4,7 @@
  * Role: Anggota 1 (Naufal - Lead System Architect & Security Engineer)
  */
 
-import type { Report, ReportStatus } from "../../types/report";
+import type { CivicReportSeverity, Report, ReportStatus } from "../../types/report";
 import { SearchCriteria, normalizeQuery } from "../../types/search";
 import { classifyAppError, ClassifiedError } from "../../utils/errorTaxonomy";
 import {
@@ -343,6 +343,173 @@ export class SupabaseRestClient {
               new Error("RLS policy blocked anonymous update on remote row"),
               403
             ),
+        status: wasRowUpdated ? response.status : 403,
+      };
+    } catch (err) {
+      return {
+        confirmed: false,
+        error: classifyAppError(err),
+        status: 0,
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /**
+   * Memperbarui tingkat urgensi (severity override) laporan via HTTP PATCH
+   */
+  async updateReportSeverityRemote(
+    reportId: string,
+    newSeverity: CivicReportSeverity,
+    updatedAt: string,
+    accessToken?: string | null
+  ): Promise<{ confirmed: boolean; error: ClassifiedError | null; status: number }> {
+    const audit = auditSupabaseEnvironment(this.baseUrl, this.anonKey);
+    if (audit.securityViolation) {
+      return {
+        confirmed: false,
+        error: classifyAppError(new Error(audit.securityViolation), 403),
+        status: 403,
+      };
+    }
+
+    if (!audit.isConfigured) {
+      return {
+        confirmed: false,
+        error: classifyAppError(new Error("Supabase environment not configured"), 0),
+        status: 0,
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      SUPABASE_QUERY_LIMITS.REQUEST_TIMEOUT_MS
+    );
+
+    try {
+      const token = accessToken || this.anonKey;
+      const response = await fetch(
+        `${this.baseUrl}/rest/v1/reports?id=eq.${encodeURIComponent(reportId)}`,
+        {
+          method: "PATCH",
+          headers: {
+            apikey: this.anonKey,
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Prefer: "return=representation",
+          },
+          body: JSON.stringify({
+            severity: newSeverity,
+            updated_at: updatedAt,
+          }),
+          signal: controller.signal,
+        }
+      );
+
+      if (!response.ok) {
+        return {
+          confirmed: false,
+          error: classifyAppError(
+            new Error(`Supabase severity update rejected with HTTP ${response.status}`),
+            response.status
+          ),
+          status: response.status,
+        };
+      }
+
+      const updatedRows = await response.json();
+      const wasRowUpdated = Array.isArray(updatedRows) && updatedRows.length > 0;
+
+      return {
+        confirmed: wasRowUpdated,
+        error: wasRowUpdated
+          ? null
+          : classifyAppError(new Error("RLS policy blocked remote severity update"), 403),
+        status: wasRowUpdated ? response.status : 403,
+      };
+    } catch (err) {
+      return {
+        confirmed: false,
+        error: classifyAppError(err),
+        status: 0,
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /**
+   * Menghapus laporan secara lunak (Soft Delete / Moderasi Spam) via HTTP PATCH deleted_at
+   */
+  async softDeleteReportRemote(
+    reportId: string,
+    deletedAt: string,
+    accessToken?: string | null
+  ): Promise<{ confirmed: boolean; error: ClassifiedError | null; status: number }> {
+    const audit = auditSupabaseEnvironment(this.baseUrl, this.anonKey);
+    if (audit.securityViolation) {
+      return {
+        confirmed: false,
+        error: classifyAppError(new Error(audit.securityViolation), 403),
+        status: 403,
+      };
+    }
+
+    if (!audit.isConfigured) {
+      return {
+        confirmed: false,
+        error: classifyAppError(new Error("Supabase environment not configured"), 0),
+        status: 0,
+      };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      SUPABASE_QUERY_LIMITS.REQUEST_TIMEOUT_MS
+    );
+
+    try {
+      const token = accessToken || this.anonKey;
+      const response = await fetch(
+        `${this.baseUrl}/rest/v1/reports?id=eq.${encodeURIComponent(reportId)}`,
+        {
+          method: "PATCH",
+          headers: {
+            apikey: this.anonKey,
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Prefer: "return=representation",
+          },
+          body: JSON.stringify({
+            deleted_at: deletedAt,
+            updated_at: deletedAt,
+          }),
+          signal: controller.signal,
+        }
+      );
+
+      if (!response.ok) {
+        return {
+          confirmed: false,
+          error: classifyAppError(
+            new Error(`Supabase soft delete rejected with HTTP ${response.status}`),
+            response.status
+          ),
+          status: response.status,
+        };
+      }
+
+      const updatedRows = await response.json();
+      const wasRowUpdated = Array.isArray(updatedRows) && updatedRows.length > 0;
+
+      return {
+        confirmed: wasRowUpdated,
+        error: wasRowUpdated
+          ? null
+          : classifyAppError(new Error("RLS policy blocked remote soft delete"), 403),
         status: wasRowUpdated ? response.status : 403,
       };
     } catch (err) {
