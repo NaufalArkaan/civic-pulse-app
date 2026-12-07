@@ -9,7 +9,9 @@ import { CivicReportSeverity, Report, ReportStatus } from "../../types/report";
 import { RepositoryResult, SyncState } from "../../types/sync";
 import { SearchCriteria, normalizeQuery } from "../../types/search";
 import { reportCacheRepository } from "../database/reportCacheRepository";
+import { localReportStore } from "../database/localReportStore";
 import { outboxRepository } from "../database/outboxRepository";
+import { geofenceConfigService } from "../geofence/geofenceConfigService";
 import { supabaseAuthService } from "../supabase/supabaseAuthService";
 import { networkService } from "../network/networkService";
 import { mockRealtimeProvider } from "../../providers/realtime/MockRealtimeProvider";
@@ -17,15 +19,27 @@ import {
   supabaseRestClient,
   validateStatusTransition,
   UserRole,
+  HardDeleteOutcomeCode,
 } from "../supabase/supabaseClient";
-import { supabaseStorageService } from "../supabase/supabaseStorageService";
+import {
+  REPORTS_STORAGE_BUCKET,
+  supabaseStorageService,
+} from "../supabase/supabaseStorageService";
 import { classifyAppError } from "../../utils/errorTaxonomy";
-import { resolveLocalImageUriAsync } from "../../utils/reportMedia";
+import {
+  extractReportStorageObjectPath,
+  isAuthenticatedSupabaseJwt,
+} from "../../utils/supabaseSecurity";
 
 export type MutationSyncOutcome = "confirmed_remote" | "queued_offline" | "updated_local";
 
 export type MutationRepositoryResult<T> = RepositoryResult<T> & {
   syncOutcome?: MutationSyncOutcome;
+  alreadyDeleted?: boolean;
+  dbDeleted?: boolean;
+  storageDeleted?: boolean;
+  storageDeleteFailed?: boolean;
+  deleteOutcomeCode?: HardDeleteOutcomeCode;
 };
 
 export class ReportRepository {
@@ -124,6 +138,35 @@ export class ReportRepository {
                   }
                 }).catch(() => {});
               }
+            }
+          }
+
+          // Rekonsiliasi cache SQLite lokal agar laporan yang sudah di-soft-delete di server
+          // tidak tersisa di SQLite dan muncul kembali saat offline atau restart.
+          const pendingOps = await outboxRepository.getPendingOperations();
+          const protectedPendingCreateIds = new Set<string>();
+          for (const op of pendingOps) {
+            const opType = op.type || op.operation_type;
+            if (opType === "CREATE_REPORT" && op.payload?.id) {
+              protectedPendingCreateIds.add(String(op.payload.id));
+            }
+          }
+
+          const activeRemoteIds = new Set(remote.data.map((r) => r.id));
+          await reportCacheRepository.reconcileActiveRemoteIds(
+            activeRemoteIds,
+            protectedPendingCreateIds
+          );
+
+          // Bersihkan localOverrides yang sudah tidak ada di daftar aktif server
+          // (kecuali laporan baru yang masih mengantre di outbox)
+          for (const [overrideId, overrideReport] of this.localOverrides.entries()) {
+            if (
+              !activeRemoteIds.has(overrideId) &&
+              !protectedPendingCreateIds.has(overrideId) &&
+              !overrideReport.deletedAt
+            ) {
+              this.localOverrides.delete(overrideId);
             }
           }
 
@@ -486,89 +529,204 @@ export class ReportRepository {
   }
 
   /**
-   * Menghapus laporan (Soft Delete / Moderasi Spam — khusus Admin)
+   * Menghapus laporan secara PERMANEN (SQL HARD DELETE — khusus Admin terverifikasi).
+   *
+   * Alur & Jaminan Integritas Data:
+   * 1. Validasi otorisasi Admin + kepemilikan JWT Supabase terautentikasi.
+   * 2. Validasi ID laporan dan koneksi online (HARD DELETE wajib terkonfirmasi database).
+   * 3. Menjalankan HTTP DELETE pada `public.reports` (diproteksi RLS `reports_delete_admin_only`).
+   *    Record benar-benar dihapus dari database, bukan `UPDATE deleted_at`.
+   * 4. Menghapus data lokal (memory override, SQLite `cached_reports`, `localReportStore`,
+   *    dan entri zona geofencing dinamis terkait).
+   * 5. Memeriksa relasi file lampiran di Supabase Storage (`civic-reports-media`):
+   *    - Jika tidak digunakan oleh laporan lain, menghapus file tersebut dari Storage.
+   *    - Jika penghapusan Storage gagal, melaporkan kegagalan secara jujur tanpa menyatakan
+   *      seluruh proses berhasil.
    */
   async deleteReport(reportId: string): Promise<MutationRepositoryResult<void>> {
     if (!supabaseAuthService.isAdmin()) {
       return {
         success: false,
         data: null,
-        error: "Hanya Admin yang berwenang menghapus atau mengarsipkan laporan.",
+        dbDeleted: false,
+        deleteOutcomeCode: "FORBIDDEN",
+        error: "Hanya Admin berwenang yang dapat menghapus laporan secara permanen.",
+      };
+    }
+
+    const cleanId = typeof reportId === "string" ? reportId.trim() : "";
+    if (!cleanId) {
+      return {
+        success: false,
+        data: null,
+        dbDeleted: false,
+        deleteOutcomeCode: "INVALID_ID",
+        error: "ID laporan tidak valid.",
+      };
+    }
+
+    const isOnline = networkService.getNetworkState().status === "online";
+    if (!isOnline) {
+      return {
+        success: false,
+        data: null,
+        dbDeleted: false,
+        deleteOutcomeCode: "NETWORK_ERROR",
+        error:
+          "Penghapusan permanen membutuhkan koneksi internet agar langsung terhapus di database.",
+      };
+    }
+
+    if (!supabaseRestClient.isReady()) {
+      return {
+        success: false,
+        data: null,
+        dbDeleted: false,
+        deleteOutcomeCode: "CONFIG_ERROR",
+        error: "Konfigurasi Supabase belum siap untuk penghapusan permanen.",
+      };
+    }
+
+    const jwtToken = supabaseAuthService.getJwtAccessToken();
+    if (!isAuthenticatedSupabaseJwt(jwtToken)) {
+      return {
+        success: false,
+        data: null,
+        dbDeleted: false,
+        deleteOutcomeCode: "AUTH_REQUIRED",
+        error:
+          "Sesi Admin belum terautentikasi ke Supabase. Masuk ulang dengan akun Admin yang terdaftar di Supabase.",
       };
     }
 
     const existing =
-      this.localOverrides.get(reportId) ||
-      (await reportCacheRepository.getReportById(reportId));
+      this.localOverrides.get(cleanId) ||
+      (await reportCacheRepository.getReportById(cleanId));
 
-    if (!existing) {
+    // 1. Eksekusi SQL HARD DELETE pada database Supabase (protected by RLS FOR DELETE)
+    const remoteRes = await supabaseRestClient.hardDeleteReportRemote(cleanId, jwtToken);
+
+    if (!remoteRes.confirmed) {
+      if (remoteRes.code === "NOT_FOUND") {
+        // Sinkronkan cache lokal bila record memang sudah tidak ada di database
+        this.localOverrides.delete(cleanId);
+        await reportCacheRepository.hardDeleteReport(cleanId);
+        await localReportStore.deleteReport(cleanId).catch(() => {});
+        return {
+          success: false,
+          data: null,
+          alreadyDeleted: true,
+          dbDeleted: false,
+          deleteOutcomeCode: "NOT_FOUND",
+          error:
+            remoteRes.error?.userMessage ||
+            "Laporan tidak ditemukan atau sudah dihapus permanen sebelumnya.",
+        };
+      }
+
+      // Gagal / ditolak RLS: JANGAN hapus dari tampilan maupun cache lokal
       return {
         success: false,
         data: null,
-        error: "Laporan tidak ditemukan.",
+        dbDeleted: false,
+        deleteOutcomeCode: remoteRes.code,
+        error:
+          remoteRes.error?.userMessage ||
+          "Gagal menghapus laporan secara permanen dari database.",
       };
     }
 
+    // 2. Record sudah terhapus permanen di database -> bersihkan cache lokal & zona dinamis
     const now = new Date().toISOString();
-    const deletedReport: Report = {
-      ...existing,
-      deletedAt: now,
-      updatedAt: now,
-    };
-    this.localOverrides.set(reportId, deletedReport);
-    await reportCacheRepository.deleteReport(reportId);
+    const deletedRecord: Report = existing
+      ? { ...existing, updatedAt: now }
+      : {
+          id: cleanId,
+          title: "",
+          category: "road-damage",
+          description: "",
+          status: "rejected",
+          coordinate: { latitude: 0, longitude: 0 },
+          createdAt: now,
+          updatedAt: now,
+          severity: "low",
+          isSimulation: false,
+        };
 
-    const idempotencyKey = `idemp_delete_${reportId}_${Date.now()}`;
-    const isOnline = networkService.getNetworkState().status === "online";
+    this.localOverrides.delete(cleanId);
+    await reportCacheRepository.hardDeleteReport(cleanId);
+    await localReportStore.deleteReport(cleanId).catch(() => {});
+    geofenceConfigService.setZoneEnabled(`report_zone_${cleanId}`, true);
+    mockRealtimeProvider.emitSimulatedEvent("DELETE", deletedRecord);
 
-    if (isOnline && supabaseRestClient.isReady()) {
-      const remoteRes = await supabaseRestClient.softDeleteReportRemote(reportId, now);
-      if (remoteRes.confirmed) {
+    // 3. Periksa relasi lampiran file di Supabase Storage (`civic-reports-media`)
+    const mediaPath = remoteRes.deletedMediaPath || existing?.mediaPath || null;
+    const storageObjPath = extractReportStorageObjectPath(mediaPath, REPORTS_STORAGE_BUCKET);
+
+    if (mediaPath && storageObjPath) {
+      const refCheck = await supabaseRestClient.countOtherReportsUsingMedia(
+        mediaPath,
+        cleanId,
+        jwtToken
+      );
+
+      if (refCheck.error) {
+        return {
+          success: false,
+          data: null,
+          dbDeleted: true,
+          storageDeleted: false,
+          storageDeleteFailed: true,
+          deleteOutcomeCode: "STORAGE_DELETE_FAILED",
+          syncOutcome: "confirmed_remote",
+          error: `Record laporan terhapus dari database, tetapi verifikasi file lampiran gagal: ${refCheck.error}`,
+        };
+      }
+
+      // Hanya hapus file Storage jika TIDAK dipakai oleh laporan lain
+      if (refCheck.count === 0) {
+        const storageDel = await supabaseStorageService.deleteReportPhotoAsync(
+          mediaPath,
+          jwtToken
+        );
+
+        if (!storageDel.success) {
+          return {
+            success: false,
+            data: null,
+            dbDeleted: true,
+            storageDeleted: false,
+            storageDeleteFailed: true,
+            deleteOutcomeCode: "STORAGE_DELETE_FAILED",
+            syncOutcome: "confirmed_remote",
+            error: `Record laporan terhapus dari database, namun lampiran foto gagal dihapus dari Storage: ${storageDel.error}`,
+          };
+        }
+
         return {
           success: true,
           data: null,
           error: null,
+          dbDeleted: true,
+          storageDeleted: !storageDel.skipped,
+          storageDeleteFailed: false,
           isFromCache: false,
+          deleteOutcomeCode: "DELETED",
           syncOutcome: "confirmed_remote",
         };
       }
-
-      await outboxRepository.enqueueOperation(
-        "DELETE_REPORT",
-        { id: reportId, deletedAt: now },
-        idempotencyKey
-      );
-      return {
-        success: true,
-        data: null,
-        error: null,
-        isFromCache: false,
-        syncOutcome: "updated_local",
-      };
-    }
-
-    if (!isOnline) {
-      await outboxRepository.enqueueOperation(
-        "DELETE_REPORT",
-        { id: reportId, deletedAt: now },
-        idempotencyKey
-      );
-      this.syncStateSubject.next("pending");
-      return {
-        success: true,
-        data: null,
-        error: null,
-        isFromCache: true,
-        syncOutcome: "queued_offline",
-      };
     }
 
     return {
       success: true,
       data: null,
       error: null,
+      dbDeleted: true,
+      storageDeleted: false,
+      storageDeleteFailed: false,
       isFromCache: false,
-      syncOutcome: "updated_local",
+      deleteOutcomeCode: "DELETED",
+      syncOutcome: "confirmed_remote",
     };
   }
 
@@ -627,33 +785,47 @@ export class ReportRepository {
           }
 
           if (supabaseRestClient.isReady()) {
-            await supabaseRestClient.upsertReportRemote(
+            const upsertRes = await supabaseRestClient.upsertReportRemote(
               reportPayload,
               op.idempotencyKey || `idemp_${opId}`
             );
+            if (!upsertRes.confirmed) {
+              throw new Error(upsertRes.error?.userMessage || "Gagal menyinkronkan laporan ke server.");
+            }
           }
         } else if (op.type === "UPDATE_STATUS" || op.operation_type === "UPDATE_STATUS") {
           if (supabaseRestClient.isReady() && op.payload?.id && op.payload?.status) {
-            await supabaseRestClient.updateReportStatusRemote(
+            const statusRes = await supabaseRestClient.updateReportStatusRemote(
               op.payload.id,
               op.payload.status,
               op.payload.updatedAt || new Date().toISOString()
             );
+            if (!statusRes.confirmed) {
+              throw new Error(statusRes.error?.userMessage || "Gagal menyinkronkan status laporan.");
+            }
           }
         } else if (op.type === "UPDATE_REPORT" || op.operation_type === "UPDATE_REPORT") {
           if (supabaseRestClient.isReady() && op.payload?.id && op.payload?.severity) {
-            await supabaseRestClient.updateReportSeverityRemote(
+            const sevRes = await supabaseRestClient.updateReportSeverityRemote(
               op.payload.id,
               op.payload.severity,
               op.payload.updatedAt || new Date().toISOString()
             );
+            if (!sevRes.confirmed) {
+              throw new Error(sevRes.error?.userMessage || "Gagal menyinkronkan urgensi laporan.");
+            }
           }
         } else if (op.type === "DELETE_REPORT" || op.operation_type === "DELETE_REPORT") {
           if (supabaseRestClient.isReady() && op.payload?.id) {
-            await supabaseRestClient.softDeleteReportRemote(
+            const delRes = await supabaseRestClient.hardDeleteReportRemote(
               op.payload.id,
-              op.payload.deletedAt || new Date().toISOString()
+              supabaseAuthService.getJwtAccessToken()
             );
+            if (!delRes.confirmed && delRes.code !== "NOT_FOUND") {
+              throw new Error(
+                delRes.error?.userMessage || "Gagal menyinkronkan penghapusan permanen ke server."
+              );
+            }
           }
         }
 

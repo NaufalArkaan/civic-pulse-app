@@ -2,4 +2,8 @@ export * from "./SkeletonLoader";
 export * from "./AnimatedPressable";
 export * from "./FeedbackToast";
 export * from "./CivicImage";
+export * from "./CivicIcon";
+export * from "./CompactControls";
+export * from "./SettingsGroup";
 export * from "./FloatingNavBar";
+export * from "./CivicSplashScreen";

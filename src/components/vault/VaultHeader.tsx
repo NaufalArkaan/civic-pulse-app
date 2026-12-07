@@ -1,24 +1,24 @@
 /**
  * Civic Pulse - Modul Dokumen
- * Component: VaultHeader
- * Role: Anggota 2 (Lead Frontend & Performance Specialist)
- *
- * Header Bar Minimalis & Berorientasi Pengguna:
- * - Judul: "Dokumen", Subjudul: "Bukti dan berkas laporan Anda."
- * - Tanpa tombol kembali ke peta (karena navigasi bawah sudah tersedia).
- * - Tombol segarkan data berkas dengan feedback visual.
- * - Ringkasan ringkas jumlah berkas dan kapasitas dokumen tersimpan.
+ * Component: VaultHeader (Modern Minimalist File Manager Header + Compact Summary)
  */
 
 import React, { memo } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { THEME } from "../../constants/theme";
 import { VaultHeaderProps } from "../../types/components";
+import { CivicIcon, StatusBadge } from "../common";
 
 export const VaultHeader = memo(function VaultHeader({
   onRefresh,
-  isRefreshing,
+  onAddFile,
+  canAddFile = false,
+  isRefreshing = false,
+  isImporting = false,
   totalFiles = 0,
   totalSizeBytes = 0,
+  storageStatusLabel = "Aman",
+  storageStatusTone = "success",
 }: VaultHeaderProps) {
   const formattedTotalSize =
     totalSizeBytes < 1024 * 1024
@@ -27,50 +27,70 @@ export const VaultHeader = memo(function VaultHeader({
 
   return (
     <View style={styles.header}>
-      {/* Top Title Row */}
+      {/* Top Bar: Judul + Icon Refresh + Tombol Tambah (Hanya untuk Pengguna Berwenang) */}
       <View style={styles.topRow}>
-        <View style={styles.titleContainer}>
-          <Text style={styles.title}>Dokumen</Text>
-          <Text style={styles.subtitle}>Bukti dan berkas laporan Anda</Text>
-        </View>
+        <Text style={styles.pageTitle}>Dokumen</Text>
 
-        {onRefresh && (
-          <TouchableOpacity
-            style={[styles.refreshButton, isRefreshing && styles.refreshing]}
-            onPress={onRefresh}
-            disabled={isRefreshing}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel="Segarkan daftar dokumen"
-          >
-            <Text style={styles.refreshButtonText}>
-              {isRefreshing ? "Memuat..." : "Segarkan"}
-            </Text>
-          </TouchableOpacity>
-        )}
+        <View style={styles.actionsRow}>
+          {onRefresh && (
+            <TouchableOpacity
+              style={[styles.iconBtn, isRefreshing && styles.disabled]}
+              onPress={onRefresh}
+              disabled={isRefreshing}
+              activeOpacity={0.7}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Segarkan dokumen"
+            >
+              {isRefreshing ? (
+                <ActivityIndicator size="small" color={THEME.colors.primary} />
+              ) : (
+                <CivicIcon name="refresh" size={18} color={THEME.colors.textSecondary} />
+              )}
+            </TouchableOpacity>
+          )}
+
+          {canAddFile && onAddFile && (
+            <TouchableOpacity
+              style={[styles.addBtn, isImporting && styles.disabled]}
+              onPress={onAddFile}
+              disabled={isImporting}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Tambah berkas"
+            >
+              {isImporting ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <CivicIcon name="plus" size={16} color="#FFFFFF" strokeWidth={2.2} />
+                  <Text style={styles.addBtnText}>Tambah</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
-      {/* Metrics Summary Strip Ringkas */}
-      <View style={styles.metricsStrip}>
-        <View style={styles.metricItem}>
-          <Text style={styles.metricValue}>{totalFiles}</Text>
-          <Text style={styles.metricLabel}>Total Dokumen</Text>
+      {/* Compact Single-Row Summary Bar */}
+      <View style={styles.summaryStrip}>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryValue}>{totalFiles}</Text>
+          <Text style={styles.summaryLabel}>Berkas</Text>
         </View>
 
-        <View style={styles.metricDivider} />
+        <View style={styles.summaryDivider} />
 
-        <View style={styles.metricItem}>
-          <Text style={styles.metricValue}>{formattedTotalSize}</Text>
-          <Text style={styles.metricLabel}>Kapasitas Terpakai</Text>
+        <View style={styles.summaryItem}>
+          <Text style={styles.summaryValue}>{formattedTotalSize}</Text>
+          <Text style={styles.summaryLabel}>Terpakai</Text>
         </View>
 
-        <View style={styles.metricDivider} />
+        <View style={styles.summaryDivider} />
 
-        <View style={styles.metricItem}>
-          <View style={styles.offlinePill}>
-            <Text style={styles.offlinePillText}>Lokal & Aman</Text>
-          </View>
-          <Text style={styles.metricLabel}>Penyimpanan</Text>
+        <View style={styles.summaryItem}>
+          <StatusBadge label={storageStatusLabel} tone={storageStatusTone} showDot />
+          <Text style={styles.summaryLabel}>Status</Text>
         </View>
       </View>
     </View>
@@ -79,88 +99,84 @@ export const VaultHeader = memo(function VaultHeader({
 
 const styles = StyleSheet.create({
   header: {
-    backgroundColor: "#FFFFFF",
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
+    paddingHorizontal: THEME.spacing.screen,
+    paddingTop: THEME.spacing.lg,
+    paddingBottom: THEME.spacing.md,
   },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    marginBottom: THEME.spacing.md,
   },
-  titleContainer: {
-    flex: 1,
+  pageTitle: {
+    fontSize: THEME.typography.pageTitle.fontSize,
+    fontWeight: THEME.typography.pageTitle.fontWeight,
+    lineHeight: THEME.typography.pageTitle.lineHeight,
+    letterSpacing: THEME.typography.pageTitle.letterSpacing,
+    color: THEME.colors.textPrimary,
   },
-  title: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: "#0F172A",
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  refreshButton: {
-    backgroundColor: "#EFF6FF",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-  },
-  refreshing: {
-    opacity: 0.6,
-  },
-  refreshButtonText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#2563EB",
-  },
-  metricsStrip: {
+  actionsRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#F8FAFC",
-    borderRadius: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
+    gap: THEME.spacing.sm,
   },
-  metricItem: {
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: 14,
+    minHeight: 40,
+  },
+  addBtnText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: "#FFFFFF",
+  },
+  disabled: {
+    opacity: 0.6,
+  },
+  summaryStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    paddingVertical: THEME.spacing.md,
+    paddingHorizontal: THEME.spacing.md,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  summaryItem: {
     flex: 1,
     alignItems: "center",
+    justifyContent: "center",
   },
-  metricValue: {
+  summaryValue: {
     fontSize: 15,
-    fontWeight: "800",
-    color: "#0F172A",
+    fontWeight: "600",
+    color: THEME.colors.textPrimary,
   },
-  metricLabel: {
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 2,
+  summaryLabel: {
+    fontSize: 11.5,
+    color: THEME.colors.textSecondary,
+    marginTop: 3,
   },
-  metricDivider: {
+  summaryDivider: {
     width: 1,
     height: 24,
-    backgroundColor: "#E2E8F0",
-  },
-  offlinePill: {
-    backgroundColor: "#ECFDF5",
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  offlinePillText: {
-    fontSize: 10.5,
-    fontWeight: "700",
-    color: "#059669",
+    backgroundColor: THEME.colors.divider,
   },
 });

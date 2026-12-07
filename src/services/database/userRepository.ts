@@ -226,7 +226,8 @@ export class UserRepository {
       if (!userRecord) {
         return {
           success: false,
-          error: "Akun dengan email ini belum terdaftar. Silakan pilih Buat Akun terlebih dahulu.",
+          error:
+            "Data akun belum tersimpan di cache offline perangkat ini. Hubungkan ke internet untuk masuk melalui server.",
         };
       }
 
@@ -254,6 +255,44 @@ export class UserRepository {
         success: false,
         error: "Gagal memverifikasi akun di database: " + (err?.message || "Kesalahan database"),
       };
+    }
+  }
+
+  /**
+   * Memeriksa apakah terdapat akun lokal warisan (belum pernah tersinkronisasi ke Supabase,
+   * yakni synced_at IS NULL) yang kata sandinya cocok, untuk migrasi otomatis ke Supabase Auth
+   * tanpa menghapus akun pengguna yang sudah pernah dibuat sebelumnya.
+   */
+  async authenticateUnsyncedLegacyUser(
+    email: string,
+    password: string
+  ): Promise<AuthUser | null> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) return null;
+
+    try {
+      const db = await this.getDb();
+      const row = await db.getFirstAsync<LocalUserRecord>(
+        "SELECT * FROM local_users WHERE LOWER(email) = ? AND synced_at IS NULL LIMIT 1",
+        [cleanEmail]
+      );
+      if (!row) return null;
+
+      const isMatch = await verifyPassword(password, row.password_hash);
+      if (!isMatch) return null;
+
+      return {
+        id: row.id,
+        email: row.email,
+        fullName: row.full_name,
+        phone: row.phone,
+        role: normalizeAppRole(row.role, row.email),
+        isGuest: false,
+        createdAt: row.created_at,
+        isSyncedWithServer: false,
+      };
+    } catch {
+      return null;
     }
   }
 

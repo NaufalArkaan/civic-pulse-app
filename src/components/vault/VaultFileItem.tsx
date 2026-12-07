@@ -1,22 +1,16 @@
 /**
  * Civic Pulse - Modul Dokumen
- * Component: VaultFileItem (Kartu Item Berkas Minimalis)
- * Role: Anggota 2 (Lead Frontend & Performance Specialist)
+ * Component: VaultFileItem (Modern Minimalist File Manager Row + Overflow Menu)
  */
 
 import React, { memo } from "react";
-import { StyleSheet, Text, View, Alert, TouchableOpacity } from "react-native";
-import { VaultFile } from "../../types/vault";
-import { CivicImage } from "../common/CivicImage";
-
-interface VaultFileItemProps {
-  item: VaultFile;
-  onOpen: (file: VaultFile) => void;
-  onDelete: (id: string) => void;
-}
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { THEME } from "../../constants/theme";
+import { VaultFileItemProps } from "../../types/components";
+import { CivicIcon, CivicImage } from "../common";
 
 export const VaultFileItem = memo(
-  function VaultFileItem({ item, onOpen, onDelete }: VaultFileItemProps) {
+  function VaultFileItem({ item, onOpen, onOpenMenu, isLast = false }: VaultFileItemProps) {
     const formattedSize = item.sizeBytes
       ? item.sizeBytes < 1024 * 1024
         ? `${(item.sizeBytes / 1024).toFixed(1)} KB`
@@ -26,90 +20,64 @@ export const VaultFileItem = memo(
     const formattedDate = new Date(item.createdAt).toLocaleDateString("id-ID", {
       day: "numeric",
       month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
+      year: "numeric",
     });
 
-    function handleDeletePress() {
-      Alert.alert(
-        "Hapus Berkas",
-        `Apakah Anda yakin ingin menghapus "${item.displayName}" dari dokumen tersimpan? Tindakan ini tidak dapat dibatalkan.`,
-        [
-          { text: "Batal", style: "cancel" },
-          {
-            text: "Hapus",
-            style: "destructive",
-            onPress: () => onDelete(item.id),
-          },
-        ]
-      );
-    }
-
-    const a11yLabel = `Berkas ${item.displayName}, kategori ${
-      item.category === "photo" ? "Foto" : "Dokumen"
-    }, ukuran ${formattedSize}, tanggal ${formattedDate}`;
+    const isPhoto = item.category === "photo";
+    const a11yLabel = `${item.displayName}, ${formattedSize}, ${formattedDate}`;
 
     return (
-      <View style={styles.container} accessibilityLabel={a11yLabel}>
-        {/* Thumbnail / Document Icon Box */}
+      <View style={[styles.row, !isLast && styles.rowDivider]}>
         <TouchableOpacity
-          style={styles.contentArea}
+          style={styles.mainTouchable}
           onPress={() => onOpen(item)}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={a11yLabel}
         >
-          <View style={styles.thumbnailBox}>
-            {item.category === "photo" && !item.isMissing ? (
+          <View
+            style={[
+              styles.iconContainer,
+              isPhoto ? styles.iconContainerPhoto : styles.iconContainerDoc,
+            ]}
+          >
+            {isPhoto && !item.isMissing ? (
               <CivicImage
                 uri={item.localUri}
                 fallbackUri={null}
                 compact
-                style={styles.thumbnailImage}
-                accessibilityLabel={`Thumbnail ${item.displayName}`}
+                style={styles.thumbnail}
+                accessibilityLabel={`Pratinjau ${item.displayName}`}
               />
             ) : (
-              <View style={styles.docIconBox}>
-                <Text style={styles.docIconText}>
-                  {item.category === "photo" ? "IMG" : "DOC"}
-                </Text>
-              </View>
+              <CivicIcon
+                name={isPhoto ? "image" : "file"}
+                size={20}
+                color={isPhoto ? THEME.colors.primary : THEME.colors.adminAccent}
+              />
             )}
           </View>
 
-          {/* Info Text */}
-          <View style={styles.infoBox}>
+          <View style={styles.textCol}>
             <Text style={styles.fileName} numberOfLines={1}>
               {item.displayName}
             </Text>
             <Text style={styles.metaText} numberOfLines={1}>
               {formattedSize} • {formattedDate}
             </Text>
-            <View style={styles.statusPill}>
-              <View style={styles.statusDot} />
-              <Text style={styles.statusPillText}>Tersimpan Aman</Text>
-            </View>
           </View>
         </TouchableOpacity>
 
-        {/* Action Buttons: Lihat & Hapus */}
-        <View style={styles.actionsRow}>
-          <TouchableOpacity
-            style={styles.viewBtn}
-            onPress={() => onOpen(item)}
-            activeOpacity={0.7}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-          >
-            <Text style={styles.viewBtnText}>Lihat</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.deleteBtn}
-            onPress={handleDeletePress}
-            activeOpacity={0.7}
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-          >
-            <Text style={styles.deleteBtnText}>Hapus</Text>
-          </TouchableOpacity>
-        </View>
+        <TouchableOpacity
+          style={styles.overflowBtn}
+          onPress={() => onOpenMenu(item)}
+          activeOpacity={0.65}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel={`Opsi lainnya untuk ${item.displayName}`}
+        >
+          <CivicIcon name="more-vertical" size={18} color={THEME.colors.textSecondary} />
+        </TouchableOpacity>
       </View>
     );
   },
@@ -119,115 +87,71 @@ export const VaultFileItem = memo(
       prevProps.item.displayName === nextProps.item.displayName &&
       prevProps.item.sizeBytes === nextProps.item.sizeBytes &&
       prevProps.item.isMissing === nextProps.item.isMissing &&
-      prevProps.item.localUri === nextProps.item.localUri
+      prevProps.isLast === nextProps.isLast &&
+      prevProps.onOpen === nextProps.onOpen &&
+      prevProps.onOpenMenu === nextProps.onOpenMenu
     );
   }
 );
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 12,
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
+    paddingVertical: THEME.spacing.md,
+    paddingLeft: THEME.spacing.lg,
+    paddingRight: THEME.spacing.sm,
+    minHeight: 64,
+    backgroundColor: THEME.colors.surface,
   },
-  contentArea: {
+  rowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.colors.divider,
+  },
+  mainTouchable: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    marginRight: 10,
+    gap: THEME.spacing.md,
   },
-  thumbnailBox: {
-    width: 48,
-    height: 48,
+  iconContainer: {
+    width: 40,
+    height: 40,
     borderRadius: 10,
-    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
     overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
+    flexShrink: 0,
   },
-  thumbnailImage: {
-    width: 48,
-    height: 48,
+  iconContainerPhoto: {
+    backgroundColor: THEME.colors.primaryLight,
   },
-  docIconBox: {
-    width: 48,
-    height: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#EFF6FF",
+  iconContainerDoc: {
+    backgroundColor: THEME.colors.adminAccentLight,
   },
-  docIconText: {
-    fontSize: 11,
-    fontWeight: "800",
-    color: "#2563EB",
+  thumbnail: {
+    width: "100%",
+    height: "100%",
   },
-  infoBox: {
+  textCol: {
     flex: 1,
-    marginLeft: 12,
+    justifyContent: "center",
   },
   fileName: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: "#0F172A",
+    fontSize: 14.5,
+    fontWeight: "500",
+    color: THEME.colors.textPrimary,
+    marginBottom: 2,
   },
   metaText: {
-    fontSize: 11.5,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    marginTop: 4,
-  },
-  statusDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: "#059669",
-  },
-  statusPillText: {
-    fontSize: 10.5,
-    fontWeight: "600",
-    color: "#059669",
-  },
-  actionsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  viewBtn: {
-    backgroundColor: "#EFF6FF",
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  viewBtnText: {
     fontSize: 12,
-    fontWeight: "700",
-    color: "#2563EB",
+    color: THEME.colors.textSecondary,
   },
-  deleteBtn: {
-    backgroundColor: "#FEF2F2",
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  deleteBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#DC2626",
+  overflowBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

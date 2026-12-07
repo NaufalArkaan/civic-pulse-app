@@ -11,7 +11,7 @@
  */
 
 import React, { memo, useEffect } from "react";
-import { StyleSheet, Text } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -32,10 +32,10 @@ export const FeedbackToast = memo(function FeedbackToast({
   message,
   type = "success",
   onDismiss,
-  durationMs = 2500,
+  durationMs = 3500,
 }: FeedbackToastProps) {
   const opacity = useSharedValue(0);
-  const translateY = useSharedValue(-20);
+  const translateY = useSharedValue(-14);
 
   useEffect(() => {
     let dismissTimer: ReturnType<typeof setTimeout> | null = null;
@@ -43,17 +43,17 @@ export const FeedbackToast = memo(function FeedbackToast({
     if (message) {
       opacity.value = withTiming(1, { duration: 200, reduceMotion: ReduceMotion.System });
       translateY.value = withSpring(0, {
-        damping: 15,
-        stiffness: 200,
+        damping: 16,
+        stiffness: 220,
         reduceMotion: ReduceMotion.System,
       });
 
       const timer = setTimeout(() => {
-        opacity.value = withTiming(0, { duration: 250, reduceMotion: ReduceMotion.System });
-        translateY.value = withTiming(-20, { duration: 250, reduceMotion: ReduceMotion.System });
+        opacity.value = withTiming(0, { duration: 220, reduceMotion: ReduceMotion.System });
+        translateY.value = withTiming(-14, { duration: 220, reduceMotion: ReduceMotion.System });
         dismissTimer = setTimeout(() => {
           onDismiss?.();
-        }, 260);
+        }, 230);
       }, durationMs);
 
       return () => {
@@ -64,7 +64,7 @@ export const FeedbackToast = memo(function FeedbackToast({
       };
     } else {
       opacity.value = 0;
-      translateY.value = -20;
+      translateY.value = -14;
     }
   }, [message, durationMs, onDismiss, opacity, translateY]);
 
@@ -78,9 +78,9 @@ export const FeedbackToast = memo(function FeedbackToast({
   const isSuccess = type === "success";
   const isError = type === "error";
 
-  const icon = isSuccess ? "✅" : isError ? "⚠️" : "ℹ️";
+  const dotColor = isSuccess ? THEME.colors.success : isError ? THEME.colors.danger : THEME.colors.info;
   const bg = isSuccess ? THEME.colors.successBg : isError ? THEME.colors.dangerBg : THEME.colors.infoBg;
-  const textColor = isSuccess ? THEME.colors.success : isError ? THEME.colors.danger : THEME.colors.info;
+  const textColor = isSuccess ? "#065F46" : isError ? "#991B1B" : "#1E40AF";
   const borderColor = isSuccess ? "#A7F3D0" : isError ? "#FECACA" : "#BFDBFE";
 
   return (
@@ -90,8 +90,21 @@ export const FeedbackToast = memo(function FeedbackToast({
       accessibilityLiveRegion="polite"
       accessibilityLabel={`Pemberitahuan: ${message}`}
     >
-      <Text style={styles.toastIcon}>{icon}</Text>
-      <Text style={[styles.toastText, { color: textColor }]}>{message}</Text>
+      <View style={[styles.statusDot, { backgroundColor: dotColor }]} />
+      <Text style={[styles.toastText, { color: textColor }]} numberOfLines={3}>
+        {message}
+      </Text>
+      {onDismiss && (
+        <TouchableOpacity
+          onPress={onDismiss}
+          style={styles.closeBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Tutup pemberitahuan"
+        >
+          <Text style={[styles.closeText, { color: textColor }]}>✕</Text>
+        </TouchableOpacity>
+      )}
     </Animated.View>
   );
 });
@@ -99,9 +112,10 @@ export const FeedbackToast = memo(function FeedbackToast({
 const styles = StyleSheet.create({
   toastContainer: {
     marginHorizontal: 16,
-    marginVertical: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
+    marginTop: 8,
+    marginBottom: 4,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
     borderRadius: THEME.radius.md,
     borderWidth: 1,
     flexDirection: "row",
@@ -109,16 +123,29 @@ const styles = StyleSheet.create({
     gap: 8,
     shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 4,
-    elevation: 3,
+    elevation: 2,
   },
-  toastIcon: {
-    fontSize: 16,
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
   },
   toastText: {
+    fontSize: 12,
+    fontWeight: "600",
+    lineHeight: 17,
+    flex: 1,
+  },
+  closeBtn: {
+    paddingLeft: 4,
+    paddingVertical: 2,
+  },
+  closeText: {
     fontSize: 13,
     fontWeight: "700",
-    flex: 1,
+    opacity: 0.75,
   },
 });

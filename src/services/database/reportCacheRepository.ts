@@ -181,21 +181,50 @@ export class ReportCacheRepository {
   }
 
   /**
-   * Menghapus laporan (soft delete)
+   * Menghapus record laporan secara PERMANEN (HARD DELETE) dari cache SQLite dan memori lokal.
+   */
+  async hardDeleteReport(id: string): Promise<void> {
+    memoryFallbackCache.delete(id);
+
+    try {
+      const db = await getDatabase();
+      await db.runAsync("DELETE FROM cached_reports WHERE id = ?", [id]);
+    } catch {
+      // Fallback
+    }
+  }
+
+  /**
+   * Menghapus laporan dari cache lokal (mendelegasikan ke hardDeleteReport untuk konsistensi)
    */
   async deleteReport(id: string): Promise<void> {
-    const existing = memoryFallbackCache.get(id);
-    if (existing) {
-      existing.deletedAt = new Date().toISOString();
-      memoryFallbackCache.set(id, existing);
+    await this.hardDeleteReport(id);
+  }
+
+  /**
+   * Merekonsiliasi cache lokal terhadap daftar ID aktif otoritatif dari server Supabase.
+   * Baris lokal yang sudah tidak ada di database server (misalnya telah di-HARD DELETE Admin)
+   * dan bukan merupakan draft offline yang tertunda akan dihapus permanen dari cache SQLite
+   * agar tidak muncul kembali saat offline atau restart.
+   */
+  async reconcileActiveRemoteIds(
+    activeRemoteIds: Set<string>,
+    protectedPendingIds: Set<string> = new Set()
+  ): Promise<void> {
+    for (const id of Array.from(memoryFallbackCache.keys())) {
+      if (!activeRemoteIds.has(id) && !protectedPendingIds.has(id)) {
+        memoryFallbackCache.delete(id);
+      }
     }
 
     try {
       const db = await getDatabase();
-      await db.runAsync(
-        "UPDATE cached_reports SET deleted_at = ? WHERE id = ?",
-        [new Date().toISOString(), id]
-      );
+      const rows = await db.getAllAsync<{ id: string }>("SELECT id FROM cached_reports");
+      for (const row of rows) {
+        if (!activeRemoteIds.has(row.id) && !protectedPendingIds.has(row.id)) {
+          await db.runAsync("DELETE FROM cached_reports WHERE id = ?", [row.id]);
+        }
+      }
     } catch {
       // Fallback
     }

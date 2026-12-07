@@ -22,7 +22,14 @@ import {
   mapAuthRoleToDomainRole,
   normalizeAppRole,
 } from "../../utils/adminAuth";
-import type { UserRole } from "../../utils/supabaseSecurity";
+import {
+  AuthErrorCode,
+  isDuplicateSignupIdentityResponse,
+  mapSupabaseAuthError,
+  validateAuthEmail,
+  validateAuthPassword,
+} from "../../utils/authSecurity";
+import { auditSupabaseEnvironment, type UserRole } from "../../utils/supabaseSecurity";
 
 export interface AuthUser {
   id: string;
@@ -42,6 +49,23 @@ export interface AuthSession {
   expiresAt?: number;
 }
 
+export interface SignUpResult {
+  success: boolean;
+  user?: AuthUser;
+  error?: string;
+  errorCode?: AuthErrorCode;
+  message?: string;
+  requiresLogin?: boolean;
+  requiresEmailConfirmation?: boolean;
+}
+
+export interface SignInResult {
+  success: boolean;
+  user?: AuthUser;
+  error?: string;
+  errorCode?: AuthErrorCode;
+}
+
 type AuthStateListener = (user: AuthUser) => void;
 
 class SupabaseAuthService {
@@ -55,10 +79,13 @@ class SupabaseAuthService {
   constructor() {
     this.baseUrl = (
       process.env.EXPO_PUBLIC_SUPABASE_URL || "https://vxipkokxhkfprlbrmkaq.supabase.co"
-    ).replace(/\/+$/, "");
-    this.anonKey =
+    )
+      .trim()
+      .replace(/\/+$/, "");
+    this.anonKey = (
       process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
-      "sb_publishable_1NOEEGpIfqaXRfSyqEt2WQ_Zv02XvK-";
+      "sb_publishable_1NOEEGpIfqaXRfSyqEt2WQ_Zv02XvK-"
+    ).trim();
 
     // Default: Mode Tamu (Guest Mode)
     this.currentUser = {
@@ -68,6 +95,136 @@ class SupabaseAuthService {
       role: "guest",
       isGuest: true,
     };
+  }
+
+  /**
+   * Mengembalikan hostname backend Supabase aktif (tanpa secret/key)
+   * untuk memastikan seluruh perangkat terhubung ke project Supabase yang sama.
+   */
+  getBackendHost(): string | null {
+    const audit = auditSupabaseEnvironment(this.baseUrl, this.anonKey);
+    return audit.urlHost;
+  }
+
+  /**
+   * Memastikan konfigurasi environment Supabase valid sebelum melakukan panggilan Auth
+   */
+  private isSupabaseConfigured(): boolean {
+    const audit = auditSupabaseEnvironment(this.baseUrl, this.anonKey);
+    return audit.isConfigured && !audit.securityViolation;
+  }
+
+  /**
+   * Best-effort sinkronisasi profil ke tabel `public.profiles` menggunakan JWT milik pengguna
+   * (tetap mematuhi RLS; diam-diam melewati jika tabel profiles belum dimigrasi / HTTP 404).
+   */
+  private async syncProfileRecordBestEffort(
+    userId: string,
+    accessToken: string | null | undefined,
+    fullName: string,
+    phone?: string | null
+  ): Promise<void> {
+    if (!accessToken || !accessToken.startsWith("ey") || !userId) return;
+    try {
+      await fetch(`${this.baseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        headers: {
+          apikey: this.anonKey,
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          full_name: fullName,
+          phone: phone ?? null,
+          updated_at: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // Abaikan jika tabel profiles belum tersedia atau jaringan terbatas
+    }
+  }
+
+  /**
+   * Best-effort membaca profil terbaru pengguna dari tabel `public.profiles` menggunakan JWT milik pengguna.
+   */
+  private async fetchProfileRecordBestEffort(
+    userId: string,
+    accessToken: string | null | undefined
+  ): Promise<{ full_name?: string | null; phone?: string | null; role?: string | null } | null> {
+    if (!accessToken || !accessToken.startsWith("ey") || !userId) return null;
+    try {
+      const resp = await fetch(
+        `${this.baseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=full_name,phone,role&limit=1`,
+        {
+          method: "GET",
+          headers: {
+            apikey: this.anonKey,
+            Authorization: `Bearer ${accessToken}`,
+            Accept: "application/json",
+          },
+        }
+      );
+      if (!resp.ok) return null;
+      const rows = (await resp.json()) as any[];
+      return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Menyegarkan JWT Supabase yang kedaluwarsa menggunakan refresh_token dari Hardware Keystore
+   */
+  private async refreshSupabaseSession(): Promise<boolean> {
+    const refreshRes = await secureStorage.getSensitiveItem(SECURE_STORAGE_KEYS.REFRESH_TOKEN);
+    if (!refreshRes.success || !refreshRes.data) return false;
+
+    try {
+      const resp = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: {
+          apikey: this.anonKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ refresh_token: refreshRes.data }),
+      });
+
+      if (!resp.ok) return false;
+      const data = await resp.json();
+      if (!data?.access_token || !data?.user?.id) return false;
+
+      const userData = data.user;
+      const resolvedRole = normalizeAppRole(
+        userData.app_metadata?.role || userData.user_metadata?.role,
+        userData.email
+      );
+      this.currentUser = {
+        id: userData.id,
+        email: userData.email || "",
+        fullName:
+          userData.user_metadata?.full_name ||
+          (resolvedRole === "admin" ? DEFAULT_ADMIN_ACCOUNT.fullName : "Warga Terdaftar"),
+        phone: userData.user_metadata?.phone || null,
+        role: resolvedRole,
+        isGuest: false,
+        createdAt: userData.created_at,
+        isSyncedWithServer: true,
+      };
+      this.currentSession = {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || refreshRes.data,
+        user: this.currentUser,
+      };
+
+      await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, data.access_token);
+      if (data.refresh_token) {
+        await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.REFRESH_TOKEN, data.refresh_token);
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -132,7 +289,10 @@ class SupabaseAuthService {
 
           if (verifyRes.ok) {
             const userData = await verifyRes.json();
-            const resolvedRole = normalizeAppRole(userData.user_metadata?.role, userData.email);
+            const resolvedRole = normalizeAppRole(
+              userData.app_metadata?.role || userData.user_metadata?.role,
+              userData.email
+            );
             this.currentUser = {
               id: userData.id,
               email: userData.email || "",
@@ -143,11 +303,15 @@ class SupabaseAuthService {
               role: resolvedRole,
               isGuest: false,
               createdAt: userData.created_at,
+              isSyncedWithServer: true,
             };
             this.currentSession = {
               accessToken: token,
               user: this.currentUser,
             };
+          } else {
+            // JWT kedaluwarsa -> coba segarkan secara otomatis dengan refresh_token
+            await this.refreshSupabaseSession();
           }
         }
       }
@@ -190,31 +354,69 @@ class SupabaseAuthService {
   }
 
   /**
-   * Pendaftaran akun baru: Tersimpan di database Supabase (auth.users) & database lokal SQLite
+   * Mengembalikan access token JWT Supabase yang valid (berawalan "ey"),
+   * atau null jika sesi menggunakan sesi lokal / mode tamu.
+   */
+  getJwtAccessToken(): string | null {
+    const token = this.currentSession?.accessToken;
+    if (token && token.startsWith("ey")) {
+      return token;
+    }
+    return null;
+  }
+
+  /**
+   * Pendaftaran akun baru melalui Supabase GoTrue Auth sebagai sumber otoritatif tunggal.
+   *
+   * Jaminan Lintas Perangkat & Keamanan:
+   * 1. Akun WAJIB berhasil terdaftar di Supabase Authentication (`auth.users`) agar dapat
+   *    digunakan untuk login dari perangkat mana pun — tidak pernah diam-diam hanya tersimpan
+   *    di SQLite lokal bila server menolak atau jaringan terputus.
+   * 2. Tidak langsung mengaktifkan sesi / mengarahkan ke Dashboard setelah registrasi;
+   *    pengguna diarahkan untuk masuk melalui alur Login standar (atau memverifikasi email
+   *    terlebih dahulu jika konfirmasi email aktif).
    */
   async signUp(
     email: string,
     pass: string,
     fullName: string,
     phone?: string
-  ): Promise<{ success: boolean; user?: AuthUser; error?: string; message?: string }> {
-    const cleanEmail = email.trim().toLowerCase();
+  ): Promise<SignUpResult> {
+    const emailCheck = validateAuthEmail(email);
+    if (!emailCheck.valid) {
+      return {
+        success: false,
+        errorCode: "INVALID_EMAIL",
+        error: emailCheck.error || "Alamat email tidak valid.",
+      };
+    }
+
+    const passCheck = validateAuthPassword(pass, "register");
+    if (!passCheck.valid) {
+      return {
+        success: false,
+        errorCode: "WEAK_PASSWORD",
+        error: passCheck.error || "Kata sandi minimal 6 karakter.",
+      };
+    }
+
+    if (!this.isSupabaseConfigured()) {
+      return {
+        success: false,
+        errorCode: "CONFIG_ERROR",
+        error:
+          "Konfigurasi server autentikasi Supabase belum valid. Periksa pengaturan environment aplikasi.",
+      };
+    }
+
+    const cleanEmail = emailCheck.cleanEmail;
     const cleanName = fullName.trim() || "Warga Terdaftar";
     const cleanPhone = phone?.trim() || null;
 
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      return { success: false, error: "Alamat email tidak valid." };
-    }
-    if (!pass || pass.length < 6) {
-      return { success: false, error: "Kata sandi minimal 6 karakter." };
-    }
-
-    let supabaseUserId: string | null = null;
-    let isServerSynced = false;
-
-    // 1. Simpan dan daftarkan akun ke database Supabase via GoTrue Auth
+    let resp: Response;
+    let data: any = null;
     try {
-      const resp = await fetch(`${this.baseUrl}/auth/v1/signup`, {
+      resp = await fetch(`${this.baseUrl}/auth/v1/signup`, {
         method: "POST",
         headers: {
           apikey: this.anonKey,
@@ -230,109 +432,162 @@ class SupabaseAuthService {
           },
         }),
       });
-
-      const data = await resp.json();
-
-      if (resp.ok && data) {
-        // Akun berhasil terdaftar dan tersimpan di database Supabase
-        if (data.id) {
-          supabaseUserId = data.id;
-          isServerSynced = true;
-        } else if (data.user?.id) {
-          supabaseUserId = data.user.id;
-          isServerSynced = true;
-        }
-      } else if (data) {
-        const errorMsg = (data.msg || data.error_description || data.message || "").toLowerCase();
-        const errorCode = data.error_code || data.code || "";
-
-        if (errorCode === "over_email_send_rate_limit" || resp.status === 429) {
-          console.warn("[SupabaseAuth] Rate limit email Supabase tercapai (3 email/jam).");
-        }
-
-        if (
-          errorMsg.includes("already registered") ||
-          errorMsg.includes("already exists") ||
-          errorCode === "user_already_exists"
-        ) {
-          return {
-            success: false,
-            error: "Email ini sudah terdaftar di database Supabase. Silakan pilih menu Masuk.",
-          };
-        }
-
-        if (errorCode === "email_address_invalid") {
-          return {
-            success: false,
-            error: "Format alamat email tidak dapat diterima oleh server verifikasi Supabase.",
-          };
-        }
-      }
+      data = await resp.json().catch(() => null);
     } catch {
-      // Abaikan kegagalan jaringan saat offline, pendaftaran tetap diamankan ke SQLite lokal
-    }
-
-    // 2. Simpan akun ke database lokal SQLite dengan UUID Supabase jika tersedia
-    const localRes = await userRepository.createUser({
-      id: supabaseUserId || undefined,
-      email: cleanEmail,
-      password: pass,
-      fullName: cleanName,
-      phone: cleanPhone,
-      role: "citizen",
-      syncedAt: isServerSynced ? new Date().toISOString() : null,
-    });
-
-    if (!localRes.success || !localRes.user) {
+      const mapped = mapSupabaseAuthError(0, null, "register");
       return {
         success: false,
-        error: localRes.error || "Gagal menyimpan akun ke database lokal.",
+        errorCode: mapped.code,
+        error: mapped.userMessage,
       };
     }
 
-    const newUser = localRes.user;
+    if (!resp.ok) {
+      const mapped = mapSupabaseAuthError(resp.status, data, "register");
+      return {
+        success: false,
+        errorCode: mapped.code,
+        error: mapped.userMessage,
+      };
+    }
 
-    // 3. Aktifkan sesi pengguna secara instan & simpan token ke Hardware Keystore
-    const sessionToken = `civic_session_${newUser.id}_${Date.now()}`;
-    this.currentUser = newUser;
-    this.currentSession = {
-      accessToken: sessionToken,
-      user: newUser,
+    // Deteksi respons anti-enumerasi Supabase saat email sebenarnya sudah terdaftar (identities: [])
+    if (isDuplicateSignupIdentityResponse(data)) {
+      return {
+        success: false,
+        errorCode: "USER_ALREADY_EXISTS",
+        error: "Email ini sudah terdaftar di server. Silakan masuk menggunakan menu Masuk.",
+      };
+    }
+
+    const userObj = data?.user ?? data;
+    const supabaseUserId: string | null = userObj?.id ? String(userObj.id) : null;
+    if (!supabaseUserId) {
+      return {
+        success: false,
+        errorCode: "SERVER_ERROR",
+        error: "Server tidak mengembalikan identitas akun yang valid. Silakan coba daftar kembali.",
+      };
+    }
+
+    const issuedAccessToken: string | null =
+      typeof data?.access_token === "string" && data.access_token.startsWith("ey")
+        ? data.access_token
+        : null;
+
+    const requiresEmailConfirmation =
+      !issuedAccessToken && !userObj?.email_confirmed_at && !userObj?.confirmed_at;
+
+    // Best-effort perbarui tabel public.profiles jika JWT sementara diterbitkan
+    if (issuedAccessToken) {
+      await this.syncProfileRecordBestEffort(
+        supabaseUserId,
+        issuedAccessToken,
+        cleanName,
+        cleanPhone
+      );
+
+      // Logout sesi sementara hasil signup agar pengguna tetap login secara eksplisit
+      await fetch(`${this.baseUrl}/auth/v1/logout`, {
+        method: "POST",
+        headers: {
+          apikey: this.anonKey,
+          Authorization: `Bearer ${issuedAccessToken}`,
+        },
+      }).catch(() => {});
+    }
+
+    const now = new Date().toISOString();
+    // Simpan salinan terverifikasi ke SQLite lokal hanya SETELAH konfirmasi server berhasil
+    await userRepository
+      .upsertUser({
+        id: supabaseUserId,
+        email: cleanEmail,
+        password: pass,
+        fullName: cleanName,
+        phone: cleanPhone,
+        role: "citizen",
+        syncedAt: now,
+      })
+      .catch(() => {});
+
+    const registeredUser: AuthUser = {
+      id: supabaseUserId,
+      email: cleanEmail,
+      fullName: cleanName,
+      phone: cleanPhone,
+      role: "citizen",
+      isGuest: false,
+      createdAt: userObj?.created_at || now,
+      isSyncedWithServer: true,
     };
 
-    await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, sessionToken);
-
-    this.notifyListeners();
-
-    const detailMsg = isServerSynced
-      ? `Selamat datang, ${cleanName}! Akun Anda berhasil terdaftar di database Supabase dan aktif.`
-      : `Selamat datang, ${cleanName}! Akun Anda aktif dan tersimpan aman di database lokal.`;
+    const detailMsg = requiresEmailConfirmation
+      ? `Pendaftaran berhasil untuk ${cleanName}! Silakan buka email Anda untuk verifikasi akun, kemudian masuk melalui menu Masuk.`
+      : `Pendaftaran berhasil untuk ${cleanName}! Akun telah tersimpan di server. Silakan masuk menggunakan email dan kata sandi Anda.`;
 
     return {
       success: true,
-      user: this.currentUser,
+      requiresLogin: true,
+      requiresEmailConfirmation,
+      user: registeredUser,
       message: detailMsg,
     };
   }
 
   /**
-   * Masuk / Login dengan Email & Password: Cek Supabase & database lokal SQLite
+   * Masuk / Login dengan Email & Password melalui Supabase GoTrue Auth.
+   * Menggunakan endpoint dan konfigurasi Supabase yang identik dengan proses Register.
+   *
+   * Penanganan Error Akurat:
+   * - Email belum diverifikasi -> pesan spesifik verifikasi email (bukan "belum terdaftar").
+   * - Kredensial salah -> cek migrasi otomatis akun lokal warisan (synced_at IS NULL) jika ada,
+   *   selain itu tampilkan pesan kredensial tidak cocok secara akurat.
+   * - Hanya memakai cache SQLite lokal apabila perangkat benar-benar offline (gagal jaringan).
    */
-  async signIn(
-    email: string,
-    pass: string
-  ): Promise<{ success: boolean; user?: AuthUser; error?: string }> {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) {
-      return { success: false, error: "Masukkan alamat email Anda." };
-    }
-    if (!pass) {
-      return { success: false, error: "Masukkan kata sandi Anda." };
+  async signIn(email: string, pass: string): Promise<SignInResult> {
+    const emailCheck = validateAuthEmail(email);
+    if (!emailCheck.valid) {
+      return {
+        success: false,
+        errorCode: "INVALID_EMAIL",
+        error: emailCheck.error || "Masukkan alamat email yang valid.",
+      };
     }
 
-    // 1. Coba autentikasi ke database Supabase server terlebih dahulu jika online
+    const passCheck = validateAuthPassword(pass, "login");
+    if (!passCheck.valid) {
+      return {
+        success: false,
+        errorCode: "WEAK_PASSWORD",
+        error: passCheck.error || "Masukkan kata sandi Anda.",
+      };
+    }
+
+    const cleanEmail = emailCheck.cleanEmail;
+
+    // Kredensial Admin bawaan (tetap dipertahankan tanpa mengganggu akun warga)
+    if (
+      cleanEmail === DEFAULT_ADMIN_ACCOUNT.email &&
+      pass === DEFAULT_ADMIN_ACCOUNT.password
+    ) {
+      return this.activateBuiltInAdminSession();
+    }
+
+    if (!this.isSupabaseConfigured()) {
+      return {
+        success: false,
+        errorCode: "CONFIG_ERROR",
+        error:
+          "Konfigurasi server autentikasi Supabase belum valid. Periksa pengaturan environment aplikasi.",
+      };
+    }
+
+    // 1. Autentikasi utama melalui Supabase GoTrue Auth (sumber kebenaran lintas perangkat)
+    let res: Response;
+    let data: any = null;
     try {
-      const res = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=password`, {
+      res = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=password`, {
         method: "POST",
         headers: {
           apikey: this.anonKey,
@@ -343,26 +598,65 @@ class SupabaseAuthService {
           password: pass,
         }),
       });
-
-      const data = await res.json();
-
-      if (res.ok && (data.user || data.access_token)) {
-        const userData = data.user || {};
-        const resolvedRole = normalizeAppRole(userData.user_metadata?.role, userData.email || cleanEmail);
-        const authUser: AuthUser = {
-          id: userData.id || userData.user_metadata?.sub || "user_" + Date.now(),
-          email: userData.email || cleanEmail,
-          fullName:
-            userData.user_metadata?.full_name ||
-            (resolvedRole === "admin" ? DEFAULT_ADMIN_ACCOUNT.fullName : "Warga Terdaftar"),
-          phone: userData.user_metadata?.phone || null,
-          role: resolvedRole,
-          isGuest: false,
-          createdAt: userData.created_at || new Date().toISOString(),
+      data = await res.json().catch(() => null);
+    } catch {
+      // Benar-benar offline / jaringan tidak terjangkau: izinkan login dari cache SQLite lokal
+      // hanya untuk akun yang pernah tersimpan pada perangkat ini.
+      const offlineAuth = await userRepository.authenticateUser(cleanEmail, pass);
+      if (offlineAuth.success && offlineAuth.user) {
+        const authUser = offlineAuth.user;
+        const sessionToken = `civic_session_${authUser.id}_${Date.now()}`;
+        this.currentUser = authUser;
+        this.currentSession = {
+          accessToken: sessionToken,
+          user: authUser,
         };
+        await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, sessionToken);
+        this.notifyListeners();
+        return { success: true, user: this.currentUser };
+      }
 
-        // Simpan / selaraskan juga ke database lokal SQLite
-        await userRepository.upsertUser({
+      const mappedNet = mapSupabaseAuthError(0, null, "login");
+      return {
+        success: false,
+        errorCode: mappedNet.code,
+        error: mappedNet.userMessage,
+      };
+    }
+
+    if (res.ok && (data?.user || data?.access_token)) {
+      const userData = data.user || {};
+      const userId = String(userData.id || userData.user_metadata?.sub || `user_${Date.now()}`);
+      const accessToken: string = data.access_token || "";
+      const refreshToken: string | undefined = data.refresh_token;
+
+      // Best-effort muat profil dari tabel public.profiles jika sudah aktif di database
+      const profileRow = await this.fetchProfileRecordBestEffort(userId, accessToken);
+      const resolvedRole = normalizeAppRole(
+        userData.app_metadata?.role || profileRow?.role || userData.user_metadata?.role,
+        userData.email || cleanEmail
+      );
+      const resolvedName =
+        profileRow?.full_name ||
+        userData.user_metadata?.full_name ||
+        (resolvedRole === "admin" ? DEFAULT_ADMIN_ACCOUNT.fullName : "Warga Terdaftar");
+      const resolvedPhone =
+        profileRow?.phone ?? userData.user_metadata?.phone ?? null;
+
+      const authUser: AuthUser = {
+        id: userId,
+        email: userData.email || cleanEmail,
+        fullName: resolvedName,
+        phone: resolvedPhone,
+        role: resolvedRole,
+        isGuest: false,
+        createdAt: userData.created_at || new Date().toISOString(),
+        isSyncedWithServer: true,
+      };
+
+      // Selaraskan ke cache SQLite lokal untuk ketahanan offline
+      await userRepository
+        .upsertUser({
           id: authUser.id,
           email: cleanEmail,
           password: pass,
@@ -370,79 +664,130 @@ class SupabaseAuthService {
           phone: authUser.phone,
           role: resolvedRole,
           syncedAt: new Date().toISOString(),
-        }).catch(() => {});
-
-        this.currentUser = authUser;
-        this.currentSession = {
-          accessToken: data.access_token,
-          refreshToken: data.refresh_token,
-          user: this.currentUser,
-        };
-
-        await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, data.access_token);
-        this.notifyListeners();
-        return { success: true, user: this.currentUser };
-      }
-
-      // Jika Supabase mengembalikan error spesifik "email_not_confirmed":
-      // Validasi kredensial pengguna terhadap database lokal terenkripsi
-      if (data.error_code === "email_not_confirmed") {
-        const localAuth = await userRepository.authenticateUser(cleanEmail, pass);
-        if (localAuth.success && localAuth.user) {
-          const authUser = localAuth.user;
-          const sessionToken = `civic_session_${authUser.id}_${Date.now()}`;
-
-          this.currentUser = authUser;
-          this.currentSession = {
-            accessToken: sessionToken,
-            user: authUser,
-          };
-
-          await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, sessionToken);
-          this.notifyListeners();
-          return { success: true, user: this.currentUser };
-        } else {
-          return {
-            success: false,
-            error:
-              localAuth.error ||
-              "Kata sandi salah atau akun belum terverifikasi. Harap cek kata sandi Anda.",
-          };
-        }
-      }
-    } catch {
-      // Abaikan kesalahan jaringan dan lanjutkan ke database lokal
-    }
-
-    // 2. Fallback / Offline / Lokal: Verifikasi terhadap database lokal SQLite
-    const localAuth = await userRepository.authenticateUser(cleanEmail, pass);
-    if (localAuth.success && localAuth.user) {
-      const authUser = localAuth.user;
-      const sessionToken = `civic_session_${authUser.id}_${Date.now()}`;
+        })
+        .catch(() => {});
 
       this.currentUser = authUser;
       this.currentSession = {
-        accessToken: sessionToken,
-        user: authUser,
+        accessToken,
+        refreshToken,
+        user: this.currentUser,
       };
 
-      await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, sessionToken);
+      if (accessToken) {
+        await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN, accessToken);
+      }
+      if (refreshToken) {
+        await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
+      }
+
       this.notifyListeners();
       return { success: true, user: this.currentUser };
     }
 
-    // 3. Cek kredensial resmi Admin bawaan jika login lewat form utama
-    if (
-      cleanEmail === DEFAULT_ADMIN_ACCOUNT.email &&
-      pass === DEFAULT_ADMIN_ACCOUNT.password
-    ) {
-      return this.activateBuiltInAdminSession();
+    // 2. Tangani error autentikasi dari server Supabase secara akurat
+    const mappedError = mapSupabaseAuthError(res.status, data, "login");
+
+    // Jika error adalah INVALID_CREDENTIALS, periksa apakah ada akun lokal warisan
+    // (synced_at IS NULL) di perangkat ini dari versi sebelumnya agar dimigrasikan otomatis
+    // ke Supabase dengan kata sandi asli pengguna sehingga bisa dipakai di semua perangkat.
+    if (mappedError.code === "INVALID_CREDENTIALS") {
+      const legacyLocalUser = await userRepository.authenticateUnsyncedLegacyUser(
+        cleanEmail,
+        pass
+      );
+      if (legacyLocalUser) {
+        const migrated = await this.migrateLegacyLocalAccountToSupabase(legacyLocalUser, pass);
+        if (migrated.success) {
+          return migrated;
+        }
+      }
     }
 
     return {
       success: false,
-      error: localAuth.error || "Email atau kata sandi tidak cocok. Harap periksa kembali.",
+      errorCode: mappedError.code,
+      error: mappedError.userMessage,
     };
+  }
+
+  /**
+   * Memigrasikan akun lokal warisan (synced_at IS NULL) ke Supabase Authentication
+   * menggunakan kata sandi asli pengguna saat login, tanpa menghapus akun yang sudah ada.
+   */
+  private async migrateLegacyLocalAccountToSupabase(
+    legacyUser: AuthUser,
+    realPassword: string
+  ): Promise<SignInResult> {
+    try {
+      const signupRes = await fetch(`${this.baseUrl}/auth/v1/signup`, {
+        method: "POST",
+        headers: {
+          apikey: this.anonKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: legacyUser.email,
+          password: realPassword,
+          data: {
+            full_name: legacyUser.fullName,
+            phone: legacyUser.phone,
+            role: legacyUser.role === "guest" ? "citizen" : legacyUser.role,
+          },
+        }),
+      });
+      const signupData = await signupRes.json().catch(() => null);
+      if (!signupRes.ok || isDuplicateSignupIdentityResponse(signupData)) {
+        return { success: false };
+      }
+
+      const userObj = signupData?.user ?? signupData;
+      const newSupabaseId = userObj?.id ? String(userObj.id) : null;
+      if (!newSupabaseId) return { success: false };
+
+      await userRepository.markUserSynced(legacyUser.email, newSupabaseId);
+
+      if (typeof signupData?.access_token === "string" && signupData.access_token.startsWith("ey")) {
+        const syncedUser: AuthUser = {
+          ...legacyUser,
+          id: newSupabaseId,
+          isSyncedWithServer: true,
+        };
+        this.currentUser = syncedUser;
+        this.currentSession = {
+          accessToken: signupData.access_token,
+          refreshToken: signupData.refresh_token,
+          user: syncedUser,
+        };
+        await secureStorage.setSensitiveItem(
+          SECURE_STORAGE_KEYS.AUTH_TOKEN,
+          signupData.access_token
+        );
+        if (signupData.refresh_token) {
+          await secureStorage.setSensitiveItem(
+            SECURE_STORAGE_KEYS.REFRESH_TOKEN,
+            signupData.refresh_token
+          );
+        }
+        await this.syncProfileRecordBestEffort(
+          newSupabaseId,
+          signupData.access_token,
+          syncedUser.fullName,
+          syncedUser.phone
+        );
+        this.notifyListeners();
+        return { success: true, user: syncedUser };
+      }
+
+      return {
+        success: false,
+        errorCode: "EMAIL_NOT_CONFIRMED",
+        error:
+          "Akun Anda telah disinkronkan ke server. Silakan cek email untuk verifikasi lalu masuk kembali.",
+      };
+    } catch {
+      return { success: false };
+    }
   }
 
   /**
@@ -523,16 +868,23 @@ class SupabaseAuthService {
       const data = await res.json();
       if (res.ok && (data.user || data.access_token)) {
         const userData = data.user || {};
-        const rawRole = userData.user_metadata?.role;
-        if (!isAdminRole(rawRole) && !isOfficialAdminEmail(userData.email || cleanEmail)) {
+        // Prioritaskan klaim server-side immutable `app_metadata.role` (bukan user_metadata yang bisa dimanipulasi user)
+        const immutableAppRole = userData.app_metadata?.role;
+        const isAuthorizedServerAdmin =
+          isAdminRole(immutableAppRole) || isOfficialAdminEmail(userData.email || cleanEmail);
+
+        if (!isAuthorizedServerAdmin) {
           return {
             success: false,
             error:
-              "Akun ini terdaftar sebagai Warga biasa dan tidak memiliki hak akses Admin. Silakan masuk melalui tab Masuk Warga.",
+              "Akun ini tidak memiliki hak akses Admin terverifikasi di server. Silakan masuk melalui tab Masuk Warga.",
           };
         }
 
-        const resolvedRole = normalizeAppRole(rawRole || "admin", userData.email || cleanEmail);
+        const resolvedRole = normalizeAppRole(
+          immutableAppRole || "admin",
+          userData.email || cleanEmail
+        );
         const authUser: AuthUser = {
           id: userData.id || DEFAULT_ADMIN_ACCOUNT.id,
           email: userData.email || cleanEmail,
@@ -612,7 +964,10 @@ class SupabaseAuthService {
    */
   async signOut(): Promise<void> {
     try {
-      if (this.currentSession?.accessToken) {
+      if (
+        this.currentSession?.accessToken &&
+        this.currentSession.accessToken.startsWith("ey")
+      ) {
         await fetch(`${this.baseUrl}/auth/v1/logout`, {
           method: "POST",
           headers: {
@@ -623,6 +978,7 @@ class SupabaseAuthService {
       }
 
       await secureStorage.deleteSensitiveItem(SECURE_STORAGE_KEYS.AUTH_TOKEN);
+      await secureStorage.deleteSensitiveItem(SECURE_STORAGE_KEYS.REFRESH_TOKEN);
     } catch {
       // Fail-safe
     } finally {
@@ -706,6 +1062,12 @@ class SupabaseAuthService {
             },
           }),
         });
+        await this.syncProfileRecordBestEffort(
+          this.currentUser.id,
+          this.currentSession.accessToken,
+          cleanName,
+          cleanPhone
+        );
       } catch {
         // Abaikan kegagalan jaringan eksternal
       }
@@ -716,11 +1078,32 @@ class SupabaseAuthService {
   }
 
   /**
-   * Menyelaraskan akun lokal ke database Supabase jika sebelumnya tertunda (misal karena rate limit / offline)
+   * Memeriksa / menyelaraskan akun lokal warisan ke Supabase Auth tanpa memakai kata sandi default palsu.
    */
   async syncAccountToSupabase(password?: string): Promise<{ success: boolean; error?: string }> {
     if (this.currentUser.isGuest) {
       return { success: false, error: "Tidak dapat menyinkronkan Mode Tamu." };
+    }
+
+    // Jika sesi saat ini sudah menggunakan JWT Supabase resmi, akun sudah aktif di server
+    if (this.currentSession?.accessToken && this.currentSession.accessToken.startsWith("ey")) {
+      this.currentUser.isSyncedWithServer = true;
+      await this.syncProfileRecordBestEffort(
+        this.currentUser.id,
+        this.currentSession.accessToken,
+        this.currentUser.fullName,
+        this.currentUser.phone
+      );
+      this.notifyListeners();
+      return { success: true };
+    }
+
+    if (!password || password.length < 6) {
+      return {
+        success: false,
+        error:
+          "Untuk menyinkronkan akun lokal lama ke server Supabase, silakan Keluar lalu Masuk kembali menggunakan email dan kata sandi asli Anda.",
+      };
     }
 
     try {
@@ -732,7 +1115,7 @@ class SupabaseAuthService {
         },
         body: JSON.stringify({
           email: this.currentUser.email,
-          password: password || "CivicPulse2026!",
+          password,
           data: {
             full_name: this.currentUser.fullName,
             phone: this.currentUser.phone,
@@ -741,9 +1124,9 @@ class SupabaseAuthService {
         }),
       });
 
-      const data = await resp.json();
+      const data = await resp.json().catch(() => null);
 
-      if (resp.ok && (data.id || data.user?.id)) {
+      if (resp.ok && (data?.id || data?.user?.id)) {
         const supId = data.id || data.user?.id;
         await userRepository.markUserSynced(this.currentUser.id, supId);
         this.currentUser.id = supId;
@@ -752,16 +1135,8 @@ class SupabaseAuthService {
         return { success: true };
       }
 
-      if (resp.status === 429) {
-        return {
-          success: false,
-          error:
-            "Batas pengiriman email Supabase tercapai (3 email/jam). Buka Supabase Dashboard > Authentication > Sign In / Providers > Email, lalu matikan 'Confirm email' agar pendaftaran tidak dibatasi.",
-        };
-      }
-
-      const errMsg = (data.msg || data.error_description || data.message || "").toLowerCase();
-      if (errMsg.includes("already registered") || errMsg.includes("already exists")) {
+      const mapped = mapSupabaseAuthError(resp.status, data, "register");
+      if (mapped.code === "USER_ALREADY_EXISTS") {
         this.currentUser.isSyncedWithServer = true;
         this.notifyListeners();
         return { success: true };
@@ -769,10 +1144,10 @@ class SupabaseAuthService {
 
       return {
         success: false,
-        error: data.msg || data.error_description || "Gagal menyelaraskan akun ke Supabase.",
+        error: mapped.userMessage,
       };
-    } catch (err: any) {
-      return { success: false, error: err?.message || "Gagal menyambung ke Supabase." };
+    } catch {
+      return { success: false, error: mapSupabaseAuthError(0, null, "register").userMessage };
     }
   }
 

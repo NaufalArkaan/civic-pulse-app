@@ -1,12 +1,7 @@
 /**
- * Civic Pulse - Pertemuan 12
- * Component: ReportSkeleton (Card Placeholder Feed)
- * Role: Anggota 2 (Lead Frontend) & Anggota 1 (Lead System Architect)
- *
- * State Loading Guidelines:
- * - Meniru struktur visual `ReportItem` (header, judul, deskripsi, metadata).
- * - Ditampilkan secara terukur (3 kartu) hanya pada saat inisialisasi awal (cold start).
- * - Tidak mendominasi layar saat data cache telah tersedia.
+ * Civic Pulse - Compact Report Skeleton Placeholder
+ * Component: ReportSkeleton
+ * Meniru struktur kartu laporan ringkas (teks kiri + thumbnail 76x76 kanan).
  */
 
 import React from "react";
@@ -17,26 +12,22 @@ import { THEME } from "../../constants/theme";
 export function ReportSkeletonCard() {
   return (
     <View style={styles.card}>
-      {/* Top Header Placeholder: Category Badge + Status Badge */}
-      <View style={styles.headerRow}>
-        <View style={styles.badgeGroup}>
-          <SkeletonLoader width={110} height={22} borderRadius={THEME.radius.sm} />
-          <SkeletonLoader width={80} height={22} borderRadius={THEME.radius.sm} />
+      <View style={styles.mainRow}>
+        <View style={styles.leftCol}>
+          <View style={styles.badgeRow}>
+            <SkeletonLoader width={64} height={18} borderRadius={6} />
+            <SkeletonLoader width={72} height={18} borderRadius={6} />
+          </View>
+          <SkeletonLoader width="90%" height={16} style={styles.title} />
+          <SkeletonLoader width="100%" height={12} style={styles.descLine} />
+          <SkeletonLoader width="68%" height={12} />
         </View>
-        <SkeletonLoader width={65} height={14} borderRadius={THEME.radius.sm} />
+        <SkeletonLoader width={76} height={76} borderRadius={12} />
       </View>
 
-      {/* Title Placeholder */}
-      <SkeletonLoader width="85%" height={18} style={styles.title} />
-
-      {/* Description Placeholder: 2 Lines */}
-      <SkeletonLoader width="100%" height={13} style={styles.descLine} />
-      <SkeletonLoader width="70%" height={13} style={styles.descLine} />
-
-      {/* Footer Metadata: Location & Severity Badges */}
       <View style={styles.footerRow}>
-        <SkeletonLoader width={120} height={18} borderRadius={THEME.radius.sm} />
-        <SkeletonLoader width={75} height={18} borderRadius={THEME.radius.sm} />
+        <SkeletonLoader width={96} height={12} borderRadius={6} />
+        <SkeletonLoader width={70} height={14} borderRadius={6} />
       </View>
     </View>
   );
@@ -55,44 +46,42 @@ export function ReportSkeletonList() {
 const styles = StyleSheet.create({
   listContainer: {
     paddingHorizontal: 16,
-    paddingTop: 8,
-    gap: 12,
+    paddingTop: 4,
+    gap: 10,
   },
   card: {
-    backgroundColor: THEME.colors.surfaceLight,
-    borderRadius: THEME.radius.lg,
-    padding: 16,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 1,
-    borderColor: THEME.colors.surfaceBorderLight,
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
-    elevation: 1,
+    borderColor: THEME.colors.border,
   },
-  headerRow: {
+  mainRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
+    gap: 12,
+    alignItems: "flex-start",
   },
-  badgeGroup: {
+  leftCol: {
+    flex: 1,
+  },
+  badgeRow: {
     flexDirection: "row",
-    gap: 8,
+    gap: 6,
+    marginBottom: 8,
   },
   title: {
-    marginBottom: 10,
+    marginBottom: 8,
   },
   descLine: {
-    marginBottom: 6,
+    marginBottom: 5,
   },
   footerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 8,
-    paddingTop: 8,
+    marginTop: 10,
+    paddingTop: 9,
     borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
+    borderTopColor: THEME.colors.divider,
   },
 });

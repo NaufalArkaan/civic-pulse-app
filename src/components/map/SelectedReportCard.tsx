@@ -1,15 +1,12 @@
 /**
  * Civic Pulse - Modul LBS
- * Component: SelectedReportCard (Modern Minimalist Floating Preview Card)
- * Role: Anggota 2 (Lead Frontend & Performance Specialist)
+ * Component: SelectedReportCard (Modern Minimalist Incident Bottom Sheet)
  *
- * Desain Mengacu pada Screenshot Referensi:
- * - Floating card elegan tepat di atas floating bottom navigation bar.
- * - Thumbnail foto proporsional di sisi kiri dengan placeholder jujur "Foto tidak tersedia" (tanpa dummy).
- * - Badges ringkas: Kategori, Tingkat Keparahan, dan Status Penanganan.
- * - Informasi waktu laporan dan jarak garis lurus Haversine yang akurat.
- * - Aksi ganda: "Pusatkan Peta" dan "Lihat Detail" (navigasi ke feed).
- * - Bebas dari emoji dekoratif dan memiliki animasi slide-up Reanimated yang halus.
+ * Desain Modern Minimalist Civic Tech:
+ * - Bottom sheet ringkas bersudut atas membulat tepat di atas FloatingNavBar.
+ * - Drag handle di bagian atas untuk memperluas/meringkas deskripsi & koordinat.
+ * - Badges ringkas (Kategori, Status, Urgensi, Radius Zona) dengan CivicIcon bebas emoji.
+ * - Aksi utama jelas: "Lihat Detail", "Lapor Serupa", dan ikon pusatkan peta.
  */
 
 import React, { memo, useEffect, useState } from "react";
@@ -31,15 +28,17 @@ import { useRouter } from "expo-router";
 import { SelectedReportCardProps } from "../../types/components";
 import { CivicReportCategory, CivicReportSeverity, ReportStatus } from "../../types/report";
 import { LAYOUT_CONSTRAINTS } from "../../constants/breakpoints";
+import { THEME } from "../../constants/theme";
 import { getReportPhotoUri } from "../../utils/reportMedia";
 import { CivicImage } from "../common/CivicImage";
+import { CivicIcon } from "../common/CivicIcon";
 import { PhotoWatermarkOverlay } from "../common/PhotoWatermarkOverlay";
 
-const CATEGORY_NAMES: Record<CivicReportCategory, { label: string; bg: string; text: string; border: string }> = {
-  "road-damage": { label: "Jalan Rusak", bg: "#EFF6FF", text: "#1D4ED8", border: "#BFDBFE" },
-  flood: { label: "Banjir", bg: "#F0F9FF", text: "#0369A1", border: "#BAE6FD" },
-  landslide: { label: "Tanah Longsor", bg: "#FFFBEB", text: "#B45309", border: "#FDE68A" },
-  "street-light": { label: "Lampu PJU", bg: "#FEFCE8", text: "#A16207", border: "#FEF08A" },
+const CATEGORY_NAMES: Record<CivicReportCategory, { label: string; bg: string; text: string }> = {
+  "road-damage": { label: "Jalan Rusak", bg: "#EFF6FF", text: "#1D4ED8" },
+  flood: { label: "Banjir", bg: "#F0F9FF", text: "#0369A1" },
+  landslide: { label: "Longsor", bg: "#FFFBEB", text: "#B45309" },
+  "street-light": { label: "Lampu PJU", bg: "#FEFCE8", text: "#A16207" },
 };
 
 const SEVERITY_CONFIG: Record<CivicReportSeverity, { label: string; color: string; bg: string }> = {
@@ -58,10 +57,10 @@ const STATUS_LABELS: Record<ReportStatus, { label: string; color: string; bg: st
 
 export const SelectedReportCard = memo(function SelectedReportCard({
   report,
-  userLocation,
   distanceFormatted,
   onClose,
   onFocusReport,
+  onReportSimilar,
   insets,
   hazardZone,
   onViewHazardZone,
@@ -70,13 +69,13 @@ export const SelectedReportCard = memo(function SelectedReportCard({
   const { width } = useWindowDimensions();
 
   const [isPhotoModalVisible, setIsPhotoModalVisible] = useState<boolean>(false);
+  const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const photoUri = getReportPhotoUri(report);
 
   const categoryMeta = CATEGORY_NAMES[report.category] || {
     label: report.category,
     bg: "#F1F5F9",
     text: "#334155",
-    border: "#E2E8F0",
   };
   const severityMeta = SEVERITY_CONFIG[report.severity] || {
     label: report.severity,
@@ -85,11 +84,9 @@ export const SelectedReportCard = memo(function SelectedReportCard({
   };
   const statusMeta = STATUS_LABELS[report.status] || STATUS_LABELS.submitted;
 
-  const cardWidth = Math.min(width - 32, LAYOUT_CONSTRAINTS.maxCardWidth);
-  const leftOffset = (width - cardWidth) / 2;
-
-  // Letakkan floating card tepat di atas FloatingNavBar (64dp nav bar + insets bottom)
-  const bottomPosition = Math.max(insets?.bottom ?? 0, 12) + 72;
+  const sheetWidth = Math.min(width - 24, LAYOUT_CONSTRAINTS.maxCardWidth);
+  const leftOffset = (width - sheetWidth) / 2;
+  const bottomPosition = Math.max(insets?.bottom ?? 0, 10) + 74;
 
   const formattedDate = new Date(report.createdAt).toLocaleDateString("id-ID", {
     day: "numeric",
@@ -98,16 +95,15 @@ export const SelectedReportCard = memo(function SelectedReportCard({
     minute: "2-digit",
   });
 
-  // Reanimated slide-up entrance animation
-  const translateY = useSharedValue(60);
+  const translateY = useSharedValue(64);
 
   useEffect(() => {
     translateY.value = withSpring(0, {
-      damping: 18,
-      stiffness: 180,
+      damping: 20,
+      stiffness: 200,
       reduceMotion: ReduceMotion.System,
     });
-  }, [translateY]);
+  }, [translateY, report.id]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
@@ -124,9 +120,9 @@ export const SelectedReportCard = memo(function SelectedReportCard({
     <>
       <Animated.View
         style={[
-          styles.cardContainer,
+          styles.sheetContainer,
           {
-            width: cardWidth,
+            width: sheetWidth,
             left: leftOffset,
             bottom: bottomPosition,
           },
@@ -135,46 +131,49 @@ export const SelectedReportCard = memo(function SelectedReportCard({
         accessibilityRole="summary"
         accessibilityLabel={`Laporan: ${report.title}. Kategori ${categoryMeta.label}, Jarak: ${distanceFormatted}`}
       >
-        {/* 1. Header Row: Badges & Close Button */}
+        {/* 1. Handle Bar (Ketuk untuk perluas/ringkas detail) */}
+        <TouchableOpacity
+          style={styles.handleRow}
+          onPress={() => setIsExpanded((prev) => !prev)}
+          activeOpacity={0.7}
+          hitSlop={{ top: 8, bottom: 8, left: 24, right: 24 }}
+          accessibilityRole="button"
+          accessibilityLabel={isExpanded ? "Ringkas detail laporan" : "Perluas detail laporan"}
+        >
+          <View style={styles.handlePill} />
+        </TouchableOpacity>
+
+        {/* 2. Header Row: Badges & Close */}
         <View style={styles.headerRow}>
           <View style={styles.badgeRow}>
-            {/* Category Pill */}
-            <View
-              style={[
-                styles.categoryBadge,
-                { backgroundColor: categoryMeta.bg, borderColor: categoryMeta.border },
-              ]}
-            >
-              <Text style={[styles.categoryLabel, { color: categoryMeta.text }]}>
+            <View style={[styles.badge, { backgroundColor: categoryMeta.bg }]}>
+              <Text style={[styles.badgeText, { color: categoryMeta.text }]}>
                 {categoryMeta.label}
               </Text>
             </View>
 
-            {/* Severity Pill */}
-            <View style={[styles.severityBadge, { backgroundColor: severityMeta.bg }]}>
-              <View style={[styles.severityDot, { backgroundColor: severityMeta.color }]} />
-              <Text style={[styles.severityText, { color: severityMeta.color }]}>
-                {severityMeta.label}
-              </Text>
-            </View>
-
-            {/* Status Pill */}
-            <View style={[styles.statusBadge, { backgroundColor: statusMeta.bg }]}>
-              <Text style={[styles.statusText, { color: statusMeta.color }]}>
+            <View style={[styles.badge, { backgroundColor: statusMeta.bg }]}>
+              <Text style={[styles.badgeText, { color: statusMeta.color }]}>
                 {statusMeta.label}
               </Text>
             </View>
 
-            {/* Geofence Radius Pill */}
+            <View style={[styles.badge, styles.severityBadge, { backgroundColor: severityMeta.bg }]}>
+              <View style={[styles.severityDot, { backgroundColor: severityMeta.color }]} />
+              <Text style={[styles.badgeText, { color: severityMeta.color }]}>
+                {severityMeta.label}
+              </Text>
+            </View>
+
             {hazardZone && onViewHazardZone && (
               <TouchableOpacity
                 style={styles.geofencePill}
                 onPress={() => onViewHazardZone(hazardZone)}
-                activeOpacity={0.7}
+                activeOpacity={0.75}
                 accessibilityRole="button"
-                accessibilityLabel={`Lihat protokol zona bahaya geofencing radius ${hazardZone.radiusMeters} meter`}
+                accessibilityLabel={`Zona bahaya radius ${hazardZone.radiusMeters} meter`}
               >
-                <Text style={styles.geofencePillIcon}>🛡️</Text>
+                <CivicIcon name="shield" size={11} color="#DC2626" strokeWidth={1.9} />
                 <Text style={styles.geofencePillText}>{hazardZone.radiusMeters}m</Text>
               </TouchableOpacity>
             )}
@@ -185,22 +184,21 @@ export const SelectedReportCard = memo(function SelectedReportCard({
             style={styles.closeBtn}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
-            accessibilityLabel="Tutup kartu rincian laporan"
+            accessibilityLabel="Tutup panel rincian laporan"
           >
-            <Text style={styles.closeBtnText}>✕</Text>
+            <CivicIcon name="close" size={13} color={THEME.colors.textSecondary} strokeWidth={2} />
           </TouchableOpacity>
         </View>
 
-        {/* 2. Content Row: Thumbnail di kiri, Rincian di kanan */}
+        {/* 3. Main Content: Thumbnail + Title & Location */}
         <View style={styles.contentRow}>
-          {/* Thumbnail Foto */}
           <TouchableOpacity
             style={styles.thumbContainer}
             onPress={() => {
               if (photoUri) setIsPhotoModalVisible(true);
             }}
             disabled={!photoUri}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
             accessibilityRole={photoUri ? "imagebutton" : "none"}
             accessibilityLabel={photoUri ? "Perbesar foto laporan" : "Foto tidak tersedia"}
           >
@@ -215,51 +213,84 @@ export const SelectedReportCard = memo(function SelectedReportCard({
               />
             ) : (
               <View style={styles.noPhotoBox}>
-                <Text style={styles.noPhotoText}>Foto tidak tersedia</Text>
+                <CivicIcon name="image" size={18} color={THEME.colors.textMuted} strokeWidth={1.6} />
               </View>
             )}
           </TouchableOpacity>
 
-          {/* Info Utama */}
           <View style={styles.infoCol}>
             <Text style={styles.titleText} numberOfLines={2}>
               {report.title}
             </Text>
 
             <View style={styles.metricsRow}>
-              <Text style={styles.dateText}>{formattedDate}</Text>
-              <Text style={styles.bulletSeparator}>•</Text>
+              <CivicIcon name="map-pin" size={11} color={THEME.colors.primary} strokeWidth={1.9} />
               <Text style={styles.distanceText}>{distanceFormatted}</Text>
+              <Text style={styles.bulletSeparator}>•</Text>
+              <Text style={styles.dateText} numberOfLines={1}>
+                {formattedDate}
+              </Text>
             </View>
 
-            <Text style={styles.descSnippet} numberOfLines={1}>
+            <Text style={styles.descSnippet} numberOfLines={isExpanded ? 5 : 1}>
               {report.description}
             </Text>
           </View>
         </View>
 
-        {/* 3. Footer Action Buttons */}
+        {/* 4. Expanded Coordinate Metadata */}
+        {isExpanded && (
+          <View style={styles.expandedMetaRow}>
+            <Text style={styles.expandedMetaText}>
+              Koordinat: {report.coordinate.latitude.toFixed(4)}, {report.coordinate.longitude.toFixed(4)}
+            </Text>
+            {hazardZone && onViewHazardZone && (
+              <TouchableOpacity
+                onPress={() => onViewHazardZone(hazardZone)}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.expandedLinkText}>Protokol Mitigasi</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* 5. Footer Action Bar */}
         <View style={styles.footerRow}>
           {onFocusReport && (
             <TouchableOpacity
-              style={styles.recenterActionBtn}
+              style={styles.focusIconBtn}
               onPress={() => onFocusReport(report)}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
               accessibilityRole="button"
               accessibilityLabel="Pusatkan peta ke lokasi laporan"
             >
-              <Text style={styles.recenterActionBtnText}>Pusatkan di Peta</Text>
+              <CivicIcon name="locate" size={16} color={THEME.colors.textPrimary} strokeWidth={1.8} />
+            </TouchableOpacity>
+          )}
+
+          {onReportSimilar && (
+            <TouchableOpacity
+              style={styles.secondaryActionBtn}
+              onPress={() => onReportSimilar(report)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Laporkan kondisi serupa di sekitar lokasi ini"
+            >
+              <Text style={styles.secondaryActionText} numberOfLines={1}>
+                Lapor Serupa
+              </Text>
             </TouchableOpacity>
           )}
 
           <TouchableOpacity
-            style={styles.detailActionBtn}
+            style={styles.primaryActionBtn}
             onPress={handleOpenDetail}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
             accessibilityRole="button"
-            accessibilityLabel="Buka detail laporan di feed"
+            accessibilityLabel="Lihat detail lengkap laporan"
           >
-            <Text style={styles.detailActionBtnText}>Lihat di Feed</Text>
+            <Text style={styles.primaryActionText}>Lihat Detail</Text>
           </TouchableOpacity>
         </View>
       </Animated.View>
@@ -278,13 +309,17 @@ export const SelectedReportCard = memo(function SelectedReportCard({
                 <Text style={styles.modalTitle} numberOfLines={1}>
                   {report.title}
                 </Text>
-                <Text style={styles.modalSub}>{categoryMeta.label} • {distanceFormatted}</Text>
+                <Text style={styles.modalSub}>
+                  {categoryMeta.label} • {distanceFormatted}
+                </Text>
               </View>
               <TouchableOpacity
                 style={styles.modalCloseBtn}
                 onPress={() => setIsPhotoModalVisible(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup pratinjau foto"
               >
-                <Text style={styles.modalCloseBtnText}>✕</Text>
+                <CivicIcon name="close" size={16} color="#FFFFFF" strokeWidth={2} />
               </TouchableOpacity>
             </View>
 
@@ -311,19 +346,35 @@ export const SelectedReportCard = memo(function SelectedReportCard({
 });
 
 const styles = StyleSheet.create({
-  cardContainer: {
+  sheetContainer: {
     position: "absolute",
     backgroundColor: "#FFFFFF",
-    borderRadius: 20,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderBottomLeftRadius: 18,
+    borderBottomRightRadius: 18,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
     shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    elevation: 8,
-    padding: 14,
-    gap: 12,
+    shadowOpacity: 0.1,
+    shadowRadius: 14,
+    elevation: 6,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 14,
+    gap: 10,
+    zIndex: 997,
+  },
+  handleRow: {
+    alignItems: "center",
+    paddingVertical: 2,
+  },
+  handlePill: {
+    width: 34,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#CBD5E1",
   },
   headerRow: {
     flexDirection: "row",
@@ -333,46 +384,29 @@ const styles = StyleSheet.create({
   badgeRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     flexWrap: "wrap",
     flex: 1,
     paddingRight: 8,
   },
-  categoryBadge: {
+  badge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
+    borderRadius: 8,
   },
-  categoryLabel: {
-    fontSize: 11,
-    fontWeight: "700",
+  badgeText: {
+    fontSize: 10.5,
+    fontWeight: "600",
   },
   severityBadge: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
     gap: 4,
   },
   severityDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  severityText: {
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  statusBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  statusText: {
-    fontSize: 10.5,
-    fontWeight: "600",
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
   geofencePill: {
     flexDirection: "row",
@@ -382,11 +416,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 7,
     paddingVertical: 2.5,
-    borderRadius: 6,
+    borderRadius: 8,
     gap: 3,
-  },
-  geofencePillIcon: {
-    fontSize: 10,
   },
   geofencePillText: {
     fontSize: 10.5,
@@ -394,17 +425,12 @@ const styles = StyleSheet.create({
     color: "#DC2626",
   },
   closeBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: "#F1F5F9",
     alignItems: "center",
     justifyContent: "center",
-  },
-  closeBtnText: {
-    fontSize: 12,
-    color: "#64748B",
-    fontWeight: "700",
   },
   contentRow: {
     flexDirection: "row",
@@ -412,13 +438,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   thumbContainer: {
-    width: 76,
-    height: 76,
+    width: 68,
+    height: 68,
     borderRadius: 12,
     overflow: "hidden",
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
   },
   thumbImage: {
     width: "100%",
@@ -428,24 +454,18 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: 6,
     backgroundColor: "#F8FAFC",
-  },
-  noPhotoText: {
-    fontSize: 9.5,
-    color: "#94A3B8",
-    textAlign: "center",
-    fontWeight: "500",
   },
   infoCol: {
     flex: 1,
     gap: 3,
   },
   titleText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "700",
-    color: "#0F172A",
-    lineHeight: 18,
+    color: THEME.colors.textPrimary,
+    lineHeight: 19,
+    letterSpacing: -0.15,
   },
   metricsRow: {
     flexDirection: "row",
@@ -454,53 +474,87 @@ const styles = StyleSheet.create({
   },
   dateText: {
     fontSize: 11,
-    color: "#64748B",
+    color: THEME.colors.textSecondary,
+    flexShrink: 1,
   },
   bulletSeparator: {
     fontSize: 11,
-    color: "#94A3B8",
+    color: THEME.colors.textMuted,
   },
   distanceText: {
     fontSize: 11,
     fontWeight: "600",
-    color: "#2563EB",
+    color: THEME.colors.primary,
   },
   descSnippet: {
-    fontSize: 11.5,
-    color: "#475569",
+    fontSize: 12,
+    color: THEME.colors.textSecondary,
+    lineHeight: 16.5,
     marginTop: 1,
+  },
+  expandedMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#F8FAFC",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: THEME.colors.divider,
+  },
+  expandedMetaText: {
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
+    fontWeight: "500",
+  },
+  expandedLinkText: {
+    fontSize: 11,
+    color: THEME.colors.primary,
+    fontWeight: "600",
   },
   footerRow: {
     flexDirection: "row",
     gap: 8,
     alignItems: "center",
-    paddingTop: 2,
   },
-  recenterActionBtn: {
-    flex: 1,
-    height: 36,
-    borderRadius: 10,
+  focusIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
-  recenterActionBtnText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  detailActionBtn: {
+  secondaryActionBtn: {
     flex: 1,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: "#2563EB",
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 10,
   },
-  detailActionBtnText: {
-    fontSize: 12,
+  secondaryActionText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: THEME.colors.textPrimary,
+  },
+  primaryActionBtn: {
+    flex: 1.15,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: THEME.colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  primaryActionText: {
+    fontSize: 12.5,
     fontWeight: "600",
     color: "#FFFFFF",
   },
@@ -531,17 +585,12 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: "rgba(255, 255, 255, 0.15)",
     alignItems: "center",
     justifyContent: "center",
-  },
-  modalCloseBtnText: {
-    fontSize: 14,
-    color: "#FFFFFF",
-    fontWeight: "700",
   },
   modalImageContainer: {
     width: "100%",

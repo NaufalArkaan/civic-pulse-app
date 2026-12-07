@@ -17,6 +17,8 @@ import * as FileSystem from "expo-file-system/legacy";
 import {
   auditSupabaseEnvironment,
   detectForbiddenClientKey,
+  extractReportStorageObjectPath,
+  isAuthenticatedSupabaseJwt,
 } from "../../utils/supabaseSecurity";
 import { normalizeLocalFileUri } from "../../utils/reportMedia";
 
@@ -26,6 +28,13 @@ export type StorageUploadResult = {
   success: boolean;
   publicUrl: string | null;
   storagePath: string | null;
+  error: string | null;
+};
+
+export type StorageDeleteResult = {
+  success: boolean;
+  skipped: boolean;
+  objectPath: string | null;
   error: string | null;
 };
 
@@ -213,6 +222,93 @@ export class SupabaseStorageService {
         publicUrl: null,
         storagePath: null,
         error: err?.message || "Terjadi kesalahan saat mengunggah foto laporan.",
+      };
+    }
+  }
+
+  /**
+   * Menghapus berkas lampiran foto secara permanen dari bucket Supabase Storage `civic-reports-media`.
+   * Hanya dipanggil setelah dipastikan tidak ada laporan lain yang memakai `media_path` yang sama,
+   * serta menggunakan JWT Admin terverifikasi yang diproteksi policy RLS `storage.objects FOR DELETE`.
+   */
+  async deleteReportPhotoAsync(
+    mediaPath: string | null | undefined,
+    accessToken?: string | null
+  ): Promise<StorageDeleteResult> {
+    const objectPath = extractReportStorageObjectPath(mediaPath, REPORTS_STORAGE_BUCKET);
+    if (!objectPath) {
+      return {
+        success: true,
+        skipped: true,
+        objectPath: null,
+        error: null,
+      };
+    }
+
+    if (!this.isConfigured()) {
+      return {
+        success: false,
+        skipped: false,
+        objectPath,
+        error: "Konfigurasi Supabase Storage belum siap.",
+      };
+    }
+
+    if (!isAuthenticatedSupabaseJwt(accessToken)) {
+      return {
+        success: false,
+        skipped: false,
+        objectPath,
+        error: "Sesi JWT Admin Supabase diperlukan untuk menghapus lampiran di Storage.",
+      };
+    }
+
+    try {
+      const encodedPath = objectPath
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/");
+
+      const resp = await fetch(
+        `${this.baseUrl}/storage/v1/object/${REPORTS_STORAGE_BUCKET}/${encodedPath}`,
+        {
+          method: "DELETE",
+          headers: {
+            apikey: this.anonKey,
+            Authorization: `Bearer ${accessToken!.trim()}`,
+          },
+        }
+      );
+
+      if (resp.ok || resp.status === 204 || resp.status === 404) {
+        return {
+          success: true,
+          skipped: resp.status === 404,
+          objectPath,
+          error: null,
+        };
+      }
+
+      let errDetail = "";
+      try {
+        const body = await resp.json();
+        if (body?.message) errDetail = `: ${body.message}`;
+      } catch {
+        // Abaikan jika body bukan JSON
+      }
+
+      return {
+        success: false,
+        skipped: false,
+        objectPath,
+        error: `Gagal menghapus file lampiran di Storage (HTTP ${resp.status}${errDetail}).`,
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        skipped: false,
+        objectPath,
+        error: err?.message || "Gagal terhubung ke Supabase Storage saat menghapus file.",
       };
     }
   }

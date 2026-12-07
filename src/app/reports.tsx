@@ -1,15 +1,15 @@
 /**
- * Civic Pulse - Pertemuan 11
- * Screen: Real-Time Reports & Reactive Search Feed (SDG 11)
- * Role: Anggota 1 (System Architect) & Anggota 2 (Lead Frontend & Reactive UI Specialist)
+ * Civic Pulse - Real-Time Reports & Reactive Search Feed (SDG 11)
+ * Screen: ReportsScreen (Modern Minimalist Civic Tech Redesign)
  *
- * Integrasi Modul P11:
- * - RxJS Search & Filter Pipeline (debounceTime, distinctUntilChanged, switchMap): Anggota 1 & Anggota 2 (Syahril)
- * - Realtime Data Stream (INSERT/UPDATE/DELETE events): Anggota 1 (Naufal) & Anggota 2 (Syahril)
- * - Local SQLite Cache & Outbox Queue: Anggota 3 (Robi)
+ * Mempertahankan seluruh logika inti:
+ * - RxJS Search & Filter Pipeline (debounceTime, distinctUntilChanged, switchMap)
+ * - Realtime Data Stream (INSERT/UPDATE/DELETE events)
+ * - Local SQLite Cache & Offline Outbox Queue
+ * - RBAC Admin status workflow & Document Vault integration
  */
 
-import React, { useState, useCallback, useMemo, useEffect } from "react";
+import React, { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import {
   StyleSheet,
   View,
@@ -26,8 +26,10 @@ import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams } from "expo-router";
 
-import { Report, ReportStatus } from "../types/report";
+import { CivicReportCategory, Report, ReportStatus } from "../types/report";
+import { THEME } from "../constants/theme";
 import { useReportSearch } from "../hooks/useReportSearch";
+import { reportSearchService } from "../services/reports/reportSearchService";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { LAYOUT_CONSTRAINTS } from "../constants/breakpoints";
 import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
@@ -44,16 +46,46 @@ import {
 import {
   ReportSearchBar,
   ReportFilterBar,
+  ReportFilterBottomSheet,
+  ReportSortOption,
   ReportSyncBanner,
   ReportList,
   ReportCreateModal,
 } from "../components/reports";
 import {
-  AnimatedPressable,
   FeedbackToast,
   CivicImage,
+  CivicIcon,
   FloatingNavBar,
+  SegmentedTabs,
 } from "../components/common";
+
+const CATEGORY_LABELS: Record<CivicReportCategory, string> = {
+  "road-damage": "Jalan Rusak",
+  flood: "Banjir",
+  landslide: "Tanah Longsor",
+  "street-light": "Lampu PJU",
+};
+
+const STATUS_LABELS: Record<ReportStatus, string> = {
+  submitted: "Diajukan",
+  verified: "Terverifikasi",
+  in_progress: "Diproses",
+  resolved: "Selesai",
+  rejected: "Ditolak",
+};
+
+const SEVERITY_RANK: Record<string, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+const SORT_LABELS: Record<ReportSortOption, string> = {
+  newest: "Terbaru",
+  severity: "Urgensi Tinggi",
+  oldest: "Terlama",
+};
 
 export default function ReportsScreen() {
   const insets = useSafeAreaInsets();
@@ -62,14 +94,62 @@ export default function ReportsScreen() {
     createWithVaultUri?: string;
     createWithVaultName?: string;
     createWithVaultCategory?: "photo" | "document" | "other";
+    focusReportId?: string;
   }>();
   const { width, height, centeredContainerStyle } = useResponsiveLayout();
 
-  // State untuk modal detail laporan & pembaca dokumen in-app
+  // State modal detail laporan & pembaca dokumen in-app
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [detailDocPreview, setDetailDocPreview] = useState<string | null>(null);
   const [isDocReaderVisible, setIsDocReaderVisible] = useState<boolean>(true);
   const [isExportingDoc, setIsExportingDoc] = useState<boolean>(false);
+
+  // State pembuatan laporan, lingkup tab, filter bottom sheet, dan pengurutan
+  const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(
+    Boolean(params?.createWithVaultUri)
+  );
+  const [scopeFilter, setScopeFilter] = useState<"all" | "my">("all");
+  const [sortBy, setSortBy] = useState<ReportSortOption>("newest");
+  const [isFilterSheetVisible, setIsFilterSheetVisible] = useState<boolean>(false);
+
+  // Status autentikasi reaktif (RBAC)
+  const [authUser, setAuthUser] = useState<AuthUser>(() =>
+    supabaseAuthService.getCurrentUser()
+  );
+
+  // Feedback toast
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<"success" | "error" | "info">("success");
+
+  const handledFocusIdRef = useRef<string | null>(null);
+
+  const {
+    reports,
+    loading,
+    error,
+    isFromCache,
+    criteria,
+    networkState,
+    syncState,
+    activeProviderName,
+    setSearchQuery,
+    setCategoryFilter,
+    setStatusFilter,
+    refresh,
+    createReport,
+    updateReportStatus,
+    processOutbox,
+    simulateIncomingReport,
+  } = useReportSearch();
+
+  useEffect(() => {
+    const unsubscribe = supabaseAuthService.onAuthStateChange((user) => {
+      setAuthUser(user);
+    });
+    return unsubscribe;
+  }, []);
+
+  const isAdminUser = !authUser.isGuest && isAdminRole(authUser.role);
 
   useEffect(() => {
     let isMounted = true;
@@ -91,54 +171,32 @@ export default function ReportsScreen() {
     };
   }, [selectedReport]);
 
-  const handleCloseDetailModal = useCallback(() => {
-    setSelectedReport(null);
-    setDetailDocPreview(null);
-  }, []);
-
-  // State untuk modal pembuatan laporan baru (Supabase Backed)
-  const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(
-    Boolean(params?.createWithVaultUri)
-  );
-
-  // Filter lingkup laporan: Semua Laporan vs Laporan Saya
-  const [scopeFilter, setScopeFilter] = useState<"all" | "my">("all");
-
-  // Status autentikasi reaktif untuk penegakan RBAC (hanya Admin yang dapat mengubah status bencana)
-  const [authUser, setAuthUser] = useState<AuthUser>(() =>
-    supabaseAuthService.getCurrentUser()
-  );
-
+  // Buka otomatis detail laporan jika pengguna datang dari "Lihat Detail" di Peta
   useEffect(() => {
-    const unsubscribe = supabaseAuthService.onAuthStateChange((user) => {
-      setAuthUser(user);
+    const targetId = params?.focusReportId;
+    if (!targetId || handledFocusIdRef.current === targetId) return;
+    const found = reports.find((r) => r.id === targetId);
+    if (!found) return;
+
+    handledFocusIdRef.current = targetId;
+    const timer = setTimeout(() => {
+      setSelectedReport(found);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [params?.focusReportId, reports]);
+
+  // Tutup modal detail laporan otomatis jika laporan yang dibuka dihapus Admin
+  useEffect(() => {
+    const sub = reportSearchService.searchResults$.subscribe((state) => {
+      const active = (state.reports || []).filter((r) => !r.deletedAt);
+      setSelectedReport((prev) =>
+        prev && !active.some((r) => r.id === prev.id) ? null : prev
+      );
     });
-    return unsubscribe;
+    return () => sub.unsubscribe();
   }, []);
 
-  const isAdminUser = !authUser.isGuest && isAdminRole(authUser.role);
-
-  // Guard pelaporan untuk warga belum terverifikasi (Mode Tamu / Read-Only)
-  const handleOpenCreateReport = useCallback(() => {
-    const user = supabaseAuthService.getCurrentUser();
-    if (user.isGuest) {
-      Alert.alert(
-        "Akses Pelaporan Terbatas (Read-Only)",
-        "Warga yang belum terverifikasi hanya dapat membaca dan memantau laporan bencana (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat melaporkan bencana baru.",
-        [
-          { text: "Batal", style: "cancel" },
-          {
-            text: "Buka Profil / Masuk",
-            onPress: () => router.push("/profile"),
-          },
-        ]
-      );
-      return;
-    }
-    setIsCreateModalVisible(true);
-  }, [router]);
-
-  // Jika dialihkan dari Document Vault dengan berkas yang dipilih, buka modal lapor otomatis (hanya jika terverifikasi)
+  // Jika dialihkan dari Dokumen dengan berkas terpilih, buka form buat laporan
   useEffect(() => {
     if (params?.createWithVaultUri) {
       const user = supabaseAuthService.getCurrentUser();
@@ -151,7 +209,58 @@ export default function ReportsScreen() {
     }
   }, [params?.createWithVaultUri]);
 
-  // Handler membuka/mengekspor berkas dokumen lampiran secara fail-safe
+  const handleCloseDetailModal = useCallback(() => {
+    setSelectedReport(null);
+    setDetailDocPreview(null);
+  }, []);
+
+  const handleDismissToast = useCallback(() => {
+    setToastMessage(null);
+  }, []);
+
+  const handleOpenCreateReport = useCallback(() => {
+    const user = supabaseAuthService.getCurrentUser();
+    if (user.isGuest) {
+      Alert.alert(
+        "Akses Pelaporan Terbatas",
+        "Masuk atau daftar akun terverifikasi di menu Profil untuk membuat laporan baru.",
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Buka Profil",
+            onPress: () => router.push("/profile"),
+          },
+        ]
+      );
+      return;
+    }
+    setIsCreateModalVisible(true);
+  }, [router]);
+
+  const handleScopeChange = useCallback(
+    (nextScope: "all" | "my") => {
+      if (nextScope === "my") {
+        const user = supabaseAuthService.getCurrentUser();
+        if (user.isGuest) {
+          Alert.alert(
+            "Akses Laporan Saya",
+            "Masuk dengan akun terverifikasi untuk melihat riwayat laporan yang Anda kirimkan.",
+            [
+              { text: "Nanti", style: "cancel" },
+              {
+                text: "Buka Profil",
+                onPress: () => router.push("/profile"),
+              },
+            ]
+          );
+          return;
+        }
+      }
+      setScopeFilter(nextScope);
+    },
+    [router]
+  );
+
   const handleOpenDetailDoc = useCallback(async () => {
     if (!selectedReport?.mediaPath || isExportingDoc) return;
     setIsExportingDoc(true);
@@ -170,72 +279,37 @@ export default function ReportsScreen() {
     }
   }, [selectedReport, isExportingDoc]);
 
-  // State umpan balik mikro (Toast) dengan tipe jujur (success / error / info)
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [toastType, setToastType] = useState<"success" | "error" | "info">("success");
-
-  const handleDismissToast = useCallback(() => {
-    setToastMessage(null);
-  }, []);
-
-  const {
-    reports,
-    loading,
-    error,
-    isFromCache,
-    criteria,
-    networkState,
-    syncState,
-    activeProviderName,
-    setSearchQuery,
-    setCategoryFilter,
-    setStatusFilter,
-    refresh,
-    createReport,
-    updateReportStatus,
-    processOutbox,
-    simulateIncomingReport,
-  } = useReportSearch();
-
-  const handleBackToMap = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/");
-    }
-  }, [router]);
-
-  /**
-   * Reset seluruh filter dan pencarian ke kriteria awal
-   */
   const handleResetFilters = useCallback(() => {
     setSearchQuery("");
     setCategoryFilter("all");
     setStatusFilter("all");
+    setSortBy("newest");
     setToastType("info");
-    setToastMessage("Kriteria filter telah direset");
+    setToastMessage("Filter laporan telah direset");
   }, [setSearchQuery, setCategoryFilter, setStatusFilter]);
 
-  /**
-   * Pembaharuan status laporan secara jujur (Check 2):
-   * - Membedakan konfirmasi server vs masuk antrean outbox offline vs gagal validasi.
-   */
+  const handleApplySheetFilters = useCallback(
+    (filters: {
+      category: CivicReportCategory | "all";
+      status: ReportStatus | "all";
+      sortBy: ReportSortOption;
+    }) => {
+      setCategoryFilter(filters.category);
+      setStatusFilter(filters.status);
+      setSortBy(filters.sortBy);
+    },
+    [setCategoryFilter, setStatusFilter]
+  );
+
   const handleUpdateStatus = useCallback(
     async (id: string, newStatus: ReportStatus) => {
       if (!supabaseAuthService.isAdmin()) {
         setToastType("error");
-        setToastMessage("Akses ditolak: Hanya Admin yang berwenang mengubah status laporan bencana.");
+        setToastMessage("Hanya Admin yang berwenang mengubah status laporan.");
         return;
       }
 
-      const statusNames: Record<ReportStatus, string> = {
-        submitted: "Diajukan",
-        verified: "Terverifikasi",
-        in_progress: "Sedang Diproses",
-        resolved: "Telah Selesai",
-        rejected: "Ditolak",
-      };
-      const label = statusNames[newStatus] || newStatus;
+      const label = STATUS_LABELS[newStatus] || newStatus;
       const res = await updateReportStatus(id, newStatus);
 
       if (!res.success) {
@@ -246,24 +320,18 @@ export default function ReportsScreen() {
 
       if (res.syncOutcome === "queued_offline") {
         setToastType("info");
-        setToastMessage(
-          `Status '${label}' disimpan di Outbox Lokal (Menunggu konfirmasi server saat online)`
-        );
+        setToastMessage(`Status '${label}' disimpan di antrean offline`);
       } else if (res.syncOutcome === "confirmed_remote") {
         setToastType("success");
-        setToastMessage(`Terkonfirmasi Server: Status laporan diperbarui ke '${label}'`);
+        setToastMessage(`Status diperbarui ke '${label}'`);
       } else {
         setToastType("success");
-        setToastMessage(`Status laporan diperbarui secara lokal: ${label}`);
+        setToastMessage(`Status diperbarui secara lokal: ${label}`);
       }
     },
     [updateReportStatus]
   );
 
-  /**
-   * Pembuatan laporan baru secara jujur (Check 2 & Supabase Hardening):
-   * - Membedakan konfirmasi server vs antrean outbox offline vs kegagalan validasi.
-   */
   const handleCreateReport = useCallback(
     async (newReportData: Omit<Report, "id" | "createdAt" | "updatedAt">) => {
       const res = await createReport(newReportData);
@@ -276,12 +344,10 @@ export default function ReportsScreen() {
 
       if (res.syncOutcome === "queued_offline") {
         setToastType("info");
-        setToastMessage(
-          "Disimpan di Outbox Offline (Laporan akan disinkronkan saat online)"
-        );
+        setToastMessage("Laporan disimpan di antrean offline");
       } else if (res.syncOutcome === "confirmed_remote") {
         setToastType("success");
-        setToastMessage("Laporan baru berhasil disinkronkan ke server");
+        setToastMessage("Laporan berhasil dikirim dan disinkronkan");
       } else {
         setToastType("success");
         setToastMessage("Laporan baru berhasil disimpan");
@@ -292,11 +358,57 @@ export default function ReportsScreen() {
     [createReport]
   );
 
-  // Komponen header virtualized list (Search, Filter, Sync Banner, Toast & Error)
+  // Filter lingkup ("Semua" vs "Laporan Saya") dan pengurutan
+  const displayedReports = useMemo(() => {
+    const scoped =
+      scopeFilter === "my"
+        ? reports.filter(
+            (r) =>
+              r.reporterId === authUser.id ||
+              (r as any).reporter_id === authUser.id
+          )
+        : reports;
+
+    const list = [...scoped];
+    if (sortBy === "oldest") {
+      list.sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+    } else if (sortBy === "severity") {
+      list.sort((a, b) => {
+        const diff = (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0);
+        if (diff !== 0) return diff;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+    } else {
+      list.sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    }
+    return list;
+  }, [reports, scopeFilter, authUser.id, sortBy]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (criteria.category && criteria.category !== "all") count += 1;
+    if (criteria.status && criteria.status !== "all") count += 1;
+    if (sortBy !== "newest") count += 1;
+    return count;
+  }, [criteria.category, criteria.status, sortBy]);
+
+  const scopeOptions = useMemo(
+    () => [
+      { id: "all" as const, label: `Semua (${reports.length})` },
+      { id: "my" as const, label: "Laporan Saya" },
+    ],
+    [reports.length]
+  );
+
+  // Header FlatList yang termemoisasi agar TextInput pencarian tetap stabil
   const listHeader = useMemo(() => {
     return (
       <View style={styles.headerFeedContainer}>
-        {/* Network Connectivity & Realtime Outbox Banner */}
+        {/* 1. Compact Inline Status Bar (Online / Sinkron / Offline) */}
         <ReportSyncBanner
           networkState={networkState}
           syncState={syncState}
@@ -305,39 +417,68 @@ export default function ReportsScreen() {
           onProcessOutbox={processOutbox}
         />
 
-        {/* Reactive Search Bar */}
+        {/* 2. Search Bar + Tombol Filter Bottom Sheet */}
         <ReportSearchBar
           value={criteria.query}
           onChangeText={setSearchQuery}
           loading={loading}
-          resultCount={reports.length}
+          activeFilterCount={activeFilterCount}
+          onOpenFilter={() => setIsFilterSheetVisible(true)}
         />
 
-        {/* Category & Status Filter Chips */}
+        {/* 3. Single-Row Compact Category Chips */}
         <ReportFilterBar
           selectedCategory={criteria.category || "all"}
           onSelectCategory={setCategoryFilter}
           selectedStatus={criteria.status || "all"}
           onSelectStatus={setStatusFilter}
+          sortBy={sortBy}
+          onOpenFilterSheet={() => setIsFilterSheetVisible(true)}
           onResetFilters={handleResetFilters}
         />
 
-        {/* Dynamic Feedback Toast */}
+        {/* 4. Concise Report Count & Active Sort */}
+        <View style={styles.countBar}>
+          <Text style={styles.countText}>
+            {displayedReports.length} laporan ditemukan
+          </Text>
+          {sortBy !== "newest" && (
+            <TouchableOpacity
+              style={styles.sortPill}
+              onPress={() => setIsFilterSheetVisible(true)}
+              activeOpacity={0.75}
+            >
+              <CivicIcon name="sort" size={12} color={THEME.colors.primary} strokeWidth={1.8} />
+              <Text style={styles.sortPillText}>{SORT_LABELS[sortBy]}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* 5. Feedback Toast */}
         <FeedbackToast
           message={toastMessage}
           type={toastType}
           onDismiss={handleDismissToast}
         />
 
-        {/* Error Alert with Retry Action */}
+        {/* 6. Clean Inline Error State */}
         {error && (
           <View style={styles.errorBanner}>
-            <View style={styles.errorContent}>
-              <Text style={styles.errorText}>⚠️ {error}</Text>
+            <View style={styles.errorLeft}>
+              <CivicIcon name="alert" size={16} color="#DC2626" strokeWidth={1.9} />
+              <Text style={styles.errorText} numberOfLines={2}>
+                {error}
+              </Text>
             </View>
-            <AnimatedPressable style={styles.retryButton} onPress={refresh}>
+            <TouchableOpacity
+              style={styles.retryButton}
+              onPress={refresh}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Coba muat ulang laporan"
+            >
               <Text style={styles.retryButtonText}>Coba Lagi</Text>
-            </AnimatedPressable>
+            </TouchableOpacity>
           </View>
         )}
       </View>
@@ -353,10 +494,12 @@ export default function ReportsScreen() {
     criteria.status,
     setSearchQuery,
     loading,
-    reports.length,
+    activeFilterCount,
     setCategoryFilter,
     setStatusFilter,
+    sortBy,
     handleResetFilters,
+    displayedReports.length,
     toastMessage,
     toastType,
     handleDismissToast,
@@ -364,8 +507,8 @@ export default function ReportsScreen() {
     refresh,
   ]);
 
-  const modalResponsiveWidth = Math.min(width - 32, LAYOUT_CONSTRAINTS.maxModalWidth);
-  const modalMaxHeight = height > 500 ? 560 : height - 40;
+  const modalResponsiveWidth = Math.min(width - 28, LAYOUT_CONSTRAINTS.maxModalWidth);
+  const modalMaxHeight = height > 520 ? Math.min(height * 0.82, 600) : height - 40;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -377,88 +520,37 @@ export default function ReportsScreen() {
         keyboardVerticalOffset={Platform.OS === "ios" ? insets.top : 0}
       >
         <View style={[styles.contentWrapper, centeredContainerStyle]}>
-          {/* Top Header Bar — Bersih, judul Laporan & tombol utama Buat Laporan */}
+          {/* Top Header Bar: Judul, Subtitle Singkat, CTA Lapor Ringkas & Segmented Tabs */}
           <View style={styles.header}>
             <View style={styles.topRow}>
               <View style={styles.titleContainer}>
                 <Text style={styles.title}>Laporan</Text>
-                <Text style={styles.subtitle}>Pantau laporan di sekitarmu.</Text>
+                <Text style={styles.subtitle}>Pantau laporan sekitar</Text>
               </View>
 
               <TouchableOpacity
                 style={styles.createReportHeaderBtn}
                 onPress={handleOpenCreateReport}
-                activeOpacity={0.8}
+                activeOpacity={0.82}
                 accessibilityRole="button"
                 accessibilityLabel="Buat Laporan Baru"
               >
-                <Text style={styles.createReportHeaderBtnIcon}>+</Text>
-                <Text style={styles.createReportHeaderBtnText}>Buat Laporan</Text>
+                <CivicIcon name="plus" size={14} color="#FFFFFF" strokeWidth={2.2} />
+                <Text style={styles.createReportHeaderBtnText}>Lapor</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Segmented Lingkup Laporan: Semua Laporan vs Laporan Saya */}
-            <View style={styles.scopeTabRow}>
-              <TouchableOpacity
-                style={[styles.scopeTabBtn, scopeFilter === "all" && styles.scopeTabBtnActive]}
-                onPress={() => setScopeFilter("all")}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.scopeTabBtnText,
-                    scopeFilter === "all" && styles.scopeTabBtnTextActive,
-                  ]}
-                >
-                  Semua Laporan ({reports.length})
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.scopeTabBtn, scopeFilter === "my" && styles.scopeTabBtnActive]}
-                onPress={() => {
-                  const user = supabaseAuthService.getCurrentUser();
-                  if (user.isGuest) {
-                    Alert.alert(
-                      "Akses Laporan Saya",
-                      "Masuk dengan akun terverifikasi untuk melihat riwayat laporan yang pernah Anda kirimkan.",
-                      [
-                        { text: "Nanti", style: "cancel" },
-                        {
-                          text: "Buka Profil / Masuk",
-                          onPress: () => router.push("/profile"),
-                        },
-                      ]
-                    );
-                    return;
-                  }
-                  setScopeFilter("my");
-                }}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.scopeTabBtnText,
-                    scopeFilter === "my" && styles.scopeTabBtnTextActive,
-                  ]}
-                >
-                  Laporan Saya
-                </Text>
-              </TouchableOpacity>
-            </View>
+            <SegmentedTabs
+              options={scopeOptions}
+              activeId={scopeFilter}
+              onChange={handleScopeChange}
+              style={styles.scopeTabs}
+            />
           </View>
 
-          {/* Virtualized Report Feed with Unified ListHeaderComponent */}
+          {/* Virtualized Report Feed */}
           <ReportList
-            reports={
-              scopeFilter === "my"
-                ? reports.filter(
-                    (r) =>
-                      r.reporterId === authUser.id ||
-                      (r as any).reporter_id === authUser.id
-                  )
-                : reports
-            }
+            reports={displayedReports}
             loading={loading}
             isFromCache={isFromCache}
             onUpdateStatus={isAdminUser ? handleUpdateStatus : undefined}
@@ -469,18 +561,29 @@ export default function ReportsScreen() {
               <RefreshControl
                 refreshing={loading}
                 onRefresh={refresh}
-                tintColor="#208AEF"
-                colors={["#208AEF"]}
+                tintColor={THEME.colors.primary}
+                colors={[THEME.colors.primary]}
               />
             }
           />
         </View>
       </KeyboardAvoidingView>
 
-      {/* Floating Pill Bottom Navigation (4 Tab) */}
+      {/* Bottom Navigation */}
       <FloatingNavBar currentTab="reports" />
 
-      {/* Detail Modal Pop-up */}
+      {/* Filter & Urutkan Bottom Sheet */}
+      <ReportFilterBottomSheet
+        visible={isFilterSheetVisible}
+        selectedCategory={criteria.category || "all"}
+        selectedStatus={criteria.status || "all"}
+        sortBy={sortBy}
+        onApply={handleApplySheetFilters}
+        onReset={handleResetFilters}
+        onClose={() => setIsFilterSheetVisible(false)}
+      />
+
+      {/* Clean Minimalist Detail Modal */}
       <Modal
         visible={!!selectedReport}
         transparent
@@ -495,68 +598,68 @@ export default function ReportsScreen() {
             ]}
           >
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle} numberOfLines={1}>
+              <Text style={styles.modalTitle} numberOfLines={2}>
                 {selectedReport?.title}
               </Text>
-              <AnimatedPressable
+              <TouchableOpacity
                 style={styles.modalCloseBtn}
                 onPress={handleCloseDetailModal}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"
-                accessibilityLabel="Tutup dialog rincian laporan"
+                accessibilityLabel="Tutup rincian laporan"
               >
-                <Text style={styles.modalCloseText}>✕</Text>
-              </AnimatedPressable>
+                <CivicIcon name="close" size={14} color={THEME.colors.textSecondary} strokeWidth={2} />
+              </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.modalBody}>
-              {/* Bukti Media Terlampir (Foto atau Dokumen PDF dari Document Vault) */}
+            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
               {selectedReport && isReportDocumentMedia(selectedReport) ? (
                 <View style={styles.detailDocContainer}>
                   <View style={styles.detailDocCard}>
-                    <Text style={styles.detailDocIcon}>📄</Text>
+                    <View style={styles.detailDocIconBox}>
+                      <CivicIcon name="file" size={20} color={THEME.colors.primary} strokeWidth={1.8} />
+                    </View>
                     <View style={styles.detailDocTextGroup}>
                       <Text style={styles.detailDocTitle} numberOfLines={1}>
                         {getReportMediaFilename(selectedReport)}
                       </Text>
-                      <Text style={styles.detailDocBadge}>
-                        🔒 Dokumen Bukti Lapangan (Document Vault)
-                      </Text>
+                      <Text style={styles.detailDocBadge}>Dokumen Bukti Lapangan</Text>
                     </View>
                   </View>
 
                   <View style={styles.detailDocActionRow}>
-                    <AnimatedPressable
+                    <TouchableOpacity
                       style={styles.detailDocToggleBtn}
                       onPress={() => setIsDocReaderVisible((prev) => !prev)}
-                      accessibilityRole="button"
-                      accessibilityLabel="Tampilkan atau sembunyikan isi dokumen"
+                      activeOpacity={0.78}
                     >
+                      <CivicIcon
+                        name={isDocReaderVisible ? "chevron-up" : "eye"}
+                        size={13}
+                        color={THEME.colors.textPrimary}
+                        strokeWidth={1.9}
+                      />
                       <Text style={styles.detailDocToggleText}>
-                        {isDocReaderVisible ? "🔽 Tutup Bacaan" : "📖 Baca Dokumen In-App"}
+                        {isDocReaderVisible ? "Sembunyikan" : "Baca Isi"}
                       </Text>
-                    </AnimatedPressable>
+                    </TouchableOpacity>
 
-                    <AnimatedPressable
+                    <TouchableOpacity
                       style={styles.detailDocOpenBtn}
                       onPress={handleOpenDetailDoc}
-                      accessibilityRole="button"
-                      accessibilityLabel="Ekspor atau bagikan dokumen PDF lampiran"
+                      activeOpacity={0.82}
                     >
+                      <CivicIcon name="share" size={13} color="#FFFFFF" strokeWidth={1.9} />
                       <Text style={styles.detailDocOpenText}>
-                        {isExportingDoc ? "Menyiapkan..." : "📤 Ekspor PDF"}
+                        {isExportingDoc ? "Menyiapkan..." : "Ekspor PDF"}
                       </Text>
-                    </AnimatedPressable>
+                    </TouchableOpacity>
                   </View>
 
                   {isDocReaderVisible && detailDocPreview && (
                     <View style={styles.detailDocPreviewBox}>
-                      <Text style={styles.detailDocPreviewHeader}>
-                        📑 Isi Dokumen Lampiran (In-App Reader):
-                      </Text>
-                      <Text style={styles.detailDocPreviewText}>
-                        {detailDocPreview}
-                      </Text>
+                      <Text style={styles.detailDocPreviewHeader}>Isi Dokumen</Text>
+                      <Text style={styles.detailDocPreviewText}>{detailDocPreview}</Text>
                     </View>
                   )}
                 </View>
@@ -572,51 +675,69 @@ export default function ReportsScreen() {
                   <View style={styles.detailPhotoBadge}>
                     <Text style={styles.detailPhotoBadgeText}>
                       {isReportUsingVaultMedia(selectedReport)
-                        ? `🔒 Bukti Foto Asli Warga (Document Vault)`
-                        : "📸 Foto Dokumentasi Mitigasi (SDG 11)"}
+                        ? "Bukti Foto Warga"
+                        : "Dokumentasi Mitigasi"}
                     </Text>
                   </View>
                 </View>
               ) : null}
 
-              <Text style={styles.modalDescription}>
-                {selectedReport?.description}
-              </Text>
+              <Text style={styles.modalDescription}>{selectedReport?.description}</Text>
 
-              <View style={styles.modalMetaBox}>
-                <Text style={styles.modalMetaItem}>
-                  🏷️ <Text style={styles.bold}>Kategori:</Text> {selectedReport?.category}
-                </Text>
-                <Text style={styles.modalMetaItem}>
-                  📊 <Text style={styles.bold}>Status:</Text> {selectedReport?.status}
-                </Text>
-                <Text style={styles.modalMetaItem}>
-                  📍 <Text style={styles.bold}>Koordinat:</Text>{" "}
-                  {selectedReport?.coordinate.latitude.toFixed(4)},{" "}
-                  {selectedReport?.coordinate.longitude.toFixed(4)}
-                </Text>
-                <Text style={styles.modalMetaItem}>
-                  📅 <Text style={styles.bold}>Waktu:</Text>{" "}
-                  {selectedReport?.createdAt
-                    ? new Date(selectedReport.createdAt).toLocaleString("id-ID")
-                    : "-"}
-                </Text>
-              </View>
+              {selectedReport && (
+                <View style={styles.modalMetaBox}>
+                  <View style={styles.modalMetaRow}>
+                    <Text style={styles.modalMetaLabel}>Kategori</Text>
+                    <Text style={styles.modalMetaValue}>
+                      {CATEGORY_LABELS[selectedReport.category] || selectedReport.category}
+                    </Text>
+                  </View>
+                  <View style={styles.modalMetaDivider} />
+                  <View style={styles.modalMetaRow}>
+                    <Text style={styles.modalMetaLabel}>Status</Text>
+                    <Text style={styles.modalMetaValue}>
+                      {STATUS_LABELS[selectedReport.status] || selectedReport.status}
+                    </Text>
+                  </View>
+                  <View style={styles.modalMetaDivider} />
+                  <View style={styles.modalMetaRow}>
+                    <Text style={styles.modalMetaLabel}>Koordinat</Text>
+                    <Text style={styles.modalMetaValue}>
+                      {selectedReport.coordinate.latitude.toFixed(4)},{" "}
+                      {selectedReport.coordinate.longitude.toFixed(4)}
+                    </Text>
+                  </View>
+                  <View style={styles.modalMetaDivider} />
+                  <View style={styles.modalMetaRow}>
+                    <Text style={styles.modalMetaLabel}>Waktu</Text>
+                    <Text style={styles.modalMetaValue}>
+                      {new Date(selectedReport.createdAt).toLocaleString("id-ID", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </Text>
+                  </View>
+                </View>
+              )}
             </ScrollView>
 
-            <AnimatedPressable
+            <TouchableOpacity
               style={styles.modalActionBtn}
               onPress={handleCloseDetailModal}
+              activeOpacity={0.82}
               accessibilityRole="button"
               accessibilityLabel="Tutup modal rincian"
             >
               <Text style={styles.modalActionBtnText}>Tutup</Text>
-            </AnimatedPressable>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* Modal Pembuatan Laporan Baru (Supabase & Offline Outbox) */}
+      {/* Modal Pembuatan Laporan Baru */}
       <ReportCreateModal
         visible={isCreateModalVisible}
         onClose={() => setIsCreateModalVisible(false)}
@@ -632,7 +753,7 @@ export default function ReportsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: THEME.colors.background,
   },
   keyboardAvoid: {
     flex: 1,
@@ -644,136 +765,95 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(15, 23, 42, 0.05)",
+    borderBottomColor: THEME.colors.divider,
   },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
   },
-  scopeTabRow: {
-    flexDirection: "row",
-    backgroundColor: "#F1F5F9",
-    borderRadius: 10,
-    padding: 3,
-    marginTop: 10,
-    gap: 4,
-  },
-  scopeTabBtn: {
+  titleContainer: {
     flex: 1,
-    paddingVertical: 6,
-    borderRadius: 7,
-    alignItems: "center",
   },
-  scopeTabBtnActive: {
-    backgroundColor: "#FFFFFF",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
+  title: {
+    color: THEME.colors.textPrimary,
+    fontSize: 22,
+    fontWeight: "800",
+    letterSpacing: -0.4,
   },
-  scopeTabBtnText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#64748B",
-  },
-  scopeTabBtnTextActive: {
-    color: "#2563EB",
-    fontWeight: "700",
+  subtitle: {
+    color: THEME.colors.textSecondary,
+    fontSize: 12.5,
+    marginTop: 1,
+    fontWeight: "500",
   },
   createReportHeaderBtn: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#2563EB",
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    backgroundColor: THEME.colors.primary,
+    borderRadius: 18,
+    height: 36,
+    paddingHorizontal: 13,
     gap: 5,
-    shadowColor: "#2563EB",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  createReportHeaderBtnIcon: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "700",
-    marginTop: -1,
   },
   createReportHeaderBtnText: {
     color: "#FFFFFF",
     fontSize: 12.5,
     fontWeight: "700",
   },
-  titleContainer: {
-    flex: 1,
-  },
-  title: {
-    color: "#0F172A",
-    fontSize: 19,
-    fontWeight: "800",
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 1,
-    fontWeight: "500",
-  },
-  headerActionGroup: {
-    // Removed — tombol navigasi sudah tersedia di FloatingNavBar
-    display: "none",
-  },
-  createReportButton: {
-    // Removed — tombol + Lapor sudah tersedia di FloatingNavBar
-    display: "none",
-  },
-  createReportButtonText: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  vaultButton: {
-    // Removed — tombol Vault sudah tersedia di FloatingNavBar
-    display: "none",
-  },
-  vaultButtonText: {
-    color: "#334155",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  scrollArea: {
-    flex: 1,
-    backgroundColor: "#F8FAFC",
+  scopeTabs: {
+    marginTop: 10,
   },
   headerFeedContainer: {
-    backgroundColor: "#F8FAFC",
-    paddingTop: 4,
+    backgroundColor: THEME.colors.background,
   },
-  scrollContent: {
-    paddingBottom: 32,
+  countBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  countText: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: THEME.colors.textSecondary,
+  },
+  sortPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  sortPillText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: THEME.colors.primary,
   },
   errorBanner: {
     backgroundColor: "#FEF2F2",
     borderWidth: 1,
     borderColor: "#FECACA",
     marginHorizontal: 16,
-    marginTop: 10,
-    borderRadius: 10,
+    marginBottom: 10,
+    borderRadius: 12,
     padding: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 10,
   },
-  errorContent: {
+  errorLeft: {
     flex: 1,
-    marginRight: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   errorText: {
+    flex: 1,
     color: "#991B1B",
     fontSize: 12,
     fontWeight: "600",
@@ -784,108 +864,115 @@ const styles = StyleSheet.create({
     borderColor: "#FECACA",
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 6,
+    borderRadius: 8,
   },
   retryButtonText: {
-    color: "#991B1B",
-    fontSize: 11,
+    color: "#B91C1C",
+    fontSize: 11.5,
     fontWeight: "700",
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
     justifyContent: "center",
     alignItems: "center",
-    padding: 20,
+    padding: 16,
   },
   modalCard: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 28,
-    padding: 20,
+    borderRadius: 20,
+    padding: 18,
     width: "100%",
-    maxWidth: LAYOUT_CONSTRAINTS.maxModalWidth,
-    maxHeight: "80%",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.12,
-    shadowRadius: 20,
-    elevation: 8,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
   },
   modalHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    alignItems: "flex-start",
     marginBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
     paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.colors.divider,
+    gap: 10,
   },
   modalTitle: {
     fontSize: 16,
-    fontWeight: "800",
-    color: "#0F172A",
+    fontWeight: "700",
+    color: THEME.colors.textPrimary,
     flex: 1,
-    marginRight: 8,
+    lineHeight: 22,
   },
   modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: "#F1F5F9",
     alignItems: "center",
     justifyContent: "center",
   },
-  modalCloseText: {
-    fontSize: 14,
-    color: "#64748B",
-    fontWeight: "bold",
-  },
   modalBody: {
-    marginBottom: 16,
+    marginBottom: 14,
   },
   modalDescription: {
-    fontSize: 13,
-    color: "#475569",
-    lineHeight: 18,
+    fontSize: 13.5,
+    color: "#334155",
+    lineHeight: 20,
     marginBottom: 14,
   },
   modalMetaBox: {
     backgroundColor: "#F8FAFC",
-    padding: 12,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    gap: 6,
+    borderColor: THEME.colors.border,
   },
-  modalMetaItem: {
+  modalMetaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 8,
+    gap: 12,
+  },
+  modalMetaDivider: {
+    height: 1,
+    backgroundColor: THEME.colors.divider,
+  },
+  modalMetaLabel: {
     fontSize: 12,
-    color: "#334155",
+    color: THEME.colors.textSecondary,
+    fontWeight: "500",
   },
-  bold: {
-    fontWeight: "700",
+  modalMetaValue: {
+    fontSize: 12,
+    color: THEME.colors.textPrimary,
+    fontWeight: "600",
+    textAlign: "right",
+    flexShrink: 1,
   },
   modalActionBtn: {
-    backgroundColor: "#208AEF",
-    paddingVertical: 12,
-    borderRadius: 10,
+    backgroundColor: THEME.colors.primary,
+    height: 42,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
   modalActionBtnText: {
     color: "#FFFFFF",
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "700",
   },
   detailPhotoContainer: {
     width: "100%",
-    height: 160,
+    height: 170,
     borderRadius: 12,
     overflow: "hidden",
     position: "relative",
     marginBottom: 14,
     backgroundColor: "#F1F5F9",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
   },
   detailPhoto: {
     width: "100%",
@@ -895,46 +982,50 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 8,
     left: 8,
-    backgroundColor: "rgba(15, 23, 42, 0.75)",
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
   detailPhotoBadgeText: {
     color: "#FFFFFF",
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 10.5,
+    fontWeight: "600",
   },
   detailDocContainer: {
-    backgroundColor: "#F0FDF4",
+    backgroundColor: "#F8FAFC",
     borderWidth: 1,
-    borderColor: "#BBF7D0",
+    borderColor: THEME.colors.border,
     borderRadius: 12,
     padding: 12,
     marginBottom: 14,
+    gap: 10,
   },
   detailDocCard: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 10,
+    gap: 10,
   },
-  detailDocIcon: {
-    fontSize: 28,
-    marginRight: 10,
+  detailDocIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: THEME.colors.primaryLight,
+    alignItems: "center",
+    justifyContent: "center",
   },
   detailDocTextGroup: {
     flex: 1,
   },
   detailDocTitle: {
     fontSize: 13,
-    fontWeight: "800",
-    color: "#166534",
+    fontWeight: "700",
+    color: THEME.colors.textPrimary,
   },
   detailDocBadge: {
-    fontSize: 10.5,
-    color: "#15803D",
-    marginTop: 2,
-    fontWeight: "600",
+    fontSize: 11,
+    color: THEME.colors.textSecondary,
+    marginTop: 1,
   },
   detailDocActionRow: {
     flexDirection: "row",
@@ -942,51 +1033,52 @@ const styles = StyleSheet.create({
   },
   detailDocToggleBtn: {
     flex: 1,
+    flexDirection: "row",
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "#86EFAC",
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 8,
+    borderColor: THEME.colors.border,
+    height: 36,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
   },
   detailDocToggleText: {
-    color: "#166534",
-    fontSize: 11.5,
-    fontWeight: "700",
+    color: THEME.colors.textPrimary,
+    fontSize: 12,
+    fontWeight: "600",
   },
   detailDocOpenBtn: {
     flex: 1,
-    backgroundColor: "#166534",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    flexDirection: "row",
+    backgroundColor: THEME.colors.primary,
+    height: 36,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
+    gap: 6,
   },
   detailDocOpenText: {
     color: "#FFFFFF",
-    fontSize: 11.5,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
   },
   detailDocPreviewBox: {
-    marginTop: 10,
     backgroundColor: "#FFFFFF",
-    borderRadius: 8,
+    borderRadius: 9,
     padding: 10,
     borderWidth: 1,
-    borderColor: "#BBF7D0",
+    borderColor: THEME.colors.divider,
   },
   detailDocPreviewHeader: {
-    fontSize: 10.5,
-    fontWeight: "800",
-    color: "#15803D",
+    fontSize: 11,
+    fontWeight: "700",
+    color: THEME.colors.textSecondary,
     marginBottom: 4,
   },
   detailDocPreviewText: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: "#334155",
-    lineHeight: 16.5,
+    lineHeight: 17,
   },
 });

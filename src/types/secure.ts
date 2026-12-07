@@ -6,6 +6,7 @@
 
 export const SECURE_STORAGE_KEYS = {
   AUTH_TOKEN: "civic_pulse.auth.token",
+  REFRESH_TOKEN: "civic_pulse.auth.refresh_token",
   USER_NIK: "civic_pulse.user.nik",
   CITIZEN_CREDENTIAL: "civic_pulse.auth.credential",
 } as const;

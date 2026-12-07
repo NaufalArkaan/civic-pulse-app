@@ -1,48 +1,59 @@
 /**
- * Civic Pulse - Pertemuan 10–13
- * Screen: Document Vault & Secure Storage Screen
- * Role: Anggota 1 (Lead System Architect) & Anggota 2 (Lead Frontend & Performance Specialist)
+ * Civic Pulse - Modul Dokumen
+ * Screen: VaultScreen (Modern Minimalist Mobile File Manager)
  *
- * Fitur Utama:
- * - Input & penyimpanan kredensial nyata di Hardware-Backed Keystore (expo-secure-store).
- * - Impor berkas nyata berkapasitas besar (hingga 150 MB) dari perangkat (Scoped Storage).
- * - Pembuatan Dokumen & Paket Bukti Lapangan kustom dengan pilihan kapasitas ukuran MB nyata.
+ * Fitur & Desain:
+ * - Header "Dokumen" + icon button refresh + tombol Tambah (khusus pengguna berwenang).
+ * - Summary strip compact: Berkas, Terpakai, Status (berdasarkan kondisi aktual).
+ * - Guest Mode: compact inline banner dengan lock icon + aksi "Masuk", menyembunyikan
+ *   berkas pribadi pengguna lain dan mencegah tombol tambah aktif bagi tamu.
+ * - Daftar berkas modern dengan overflow menu, pencarian & filter adaptif, serta
+ *   detail keamanan penyimpanan dalam bottom sheet.
  */
 
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    Alert,
-    Modal,
-    RefreshControl,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  Alert,
+  Modal,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
 
+import { AuthModal } from "../components/auth/AuthModal";
 import {
-    VaultEmptyState,
-    VaultFileList,
-    VaultFilePreviewModal,
-    VaultHeader,
-    VaultJitModal,
+  CivicIcon,
+  FeedbackToast,
+  FloatingNavBar,
+  SettingsRow,
+  SettingsSection,
+  StatusBadge,
+} from "../components/common";
+import {
+  VaultEmptyState,
+  VaultFileList,
+  VaultFilePreviewModal,
+  VaultHeader,
+  VaultJitModal,
 } from "../components/vault";
-import { FloatingNavBar } from "../components/common";
+import { THEME } from "../constants/theme";
 import { useDocumentVault } from "../hooks/useDocumentVault";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
+import { AuthUser, supabaseAuthService } from "../services/supabase/supabaseAuthService";
 import { VaultFile, VaultFileCategory } from "../types/vault";
 
 const SIZE_PRESETS_MB = [
   { label: "1.8 MB (PDF Standar)", value: 1.8 },
   { label: "4.5 MB (Foto High-Res)", value: 4.5 },
   { label: "12.4 MB (Paket Geospasial)", value: 12.4 },
-  { label: "28.5 MB (Arsip Bukti Lengkap)", value: 28.5 },
+  { label: "28.5 MB (Arsip Bukti)", value: 28.5 },
 ];
 
 export default function VaultScreen() {
@@ -50,42 +61,57 @@ export default function VaultScreen() {
   const router = useRouter();
   const { centeredContainerStyle } = useResponsiveLayout();
 
-  // State untuk Pratinjau Berkas
+  // Status autentikasi pengguna
+  const [authUser, setAuthUser] = useState<AuthUser>(() =>
+    supabaseAuthService.getCurrentUser()
+  );
+  const [isAuthModalVisible, setIsAuthModalVisible] = useState(false);
+
+  useEffect(() => {
+    void supabaseAuthService.init();
+    const unsub = supabaseAuthService.subscribe((u: AuthUser) => {
+      setAuthUser(u);
+    });
+    return unsub;
+  }, []);
+
+  const isGuest = authUser.isGuest;
+
+  // Pratinjau & overflow menu berkas
   const [selectedFile, setSelectedFile] = useState<VaultFile | null>(null);
   const [isPreviewVisible, setIsPreviewVisible] = useState<boolean>(false);
+  const [menuFile, setMenuFile] = useState<VaultFile | null>(null);
 
-  // State untuk Modal Opsi Tambah Berkas (Kamera, Galeri, PDF, Catatan Kustom)
+  // Modal tambah berkas, JIT permission, buat dokumen kustom, & info keamanan
   const [isAddOptionsVisible, setIsAddOptionsVisible] = useState<boolean>(false);
-
-  // State untuk Just-In-Time (JIT) Runtime Permission & Scoped Storage Modal
   const [isJitModalVisible, setIsJitModalVisible] = useState<boolean>(false);
-
-  // State untuk Modal Pembuatan Dokumen & Bukti Baru (Input Real Data & Ukuran MB)
-  const [isCreateModalVisible, setIsCreateModalVisible] =
-    useState<boolean>(false);
-  const [docTitle, setDocTitle] = useState<string>(
-    "Laporan_Inspeksi_Infrastruktur_Malang",
-  );
+  const [jitActionType, setJitActionType] = useState<"import" | "gallery" | "camera">("import");
+  const [isSecuritySheetVisible, setIsSecuritySheetVisible] = useState<boolean>(false);
+  const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(false);
+  const [docTitle, setDocTitle] = useState<string>("Laporan_Inspeksi_Infrastruktur");
   const [docNotes, setDocNotes] = useState<string>(
-    "Hasil pemeriksaan teknis kerusakan struktur jalan dan drainase oleh tim lapangan.",
+    "Hasil pemeriksaan teknis kerusakan struktur jalan dan drainase oleh tim lapangan."
   );
   const [docCategory, setDocCategory] = useState<VaultFileCategory>("document");
   const [docSizeMb, setDocSizeMb] = useState<number>(4.5);
 
-  // State feedback toast sukses operasi lokal dengan lifecycle timer cleanup
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  // Toast feedback
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<"success" | "error" | "info">("success");
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showTimedSuccessToast = useCallback((msg: string) => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    setSuccessMessage(msg);
-    toastTimerRef.current = setTimeout(() => {
-      toastTimerRef.current = null;
-      setSuccessMessage(null);
-    }, 4000);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, type: "success" | "error" | "info" = "success") => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToastType(type);
+      setToastMessage(msg);
+      toastTimerRef.current = setTimeout(() => {
+        toastTimerRef.current = null;
+        setToastMessage(null);
+      }, 3600);
+    },
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -109,18 +135,21 @@ export default function VaultScreen() {
     deleteFile,
   } = useDocumentVault();
 
-  // Menghitung akumulasi ukuran berkas di sandbox secara ter-memoize
-  const totalSizeBytes = useMemo(() => {
-    return files.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
-  }, [files]);
+  // Pastikan tamu tidak melihat dokumen pribadi pengguna lain
+  const visibleFiles = useMemo(() => (isGuest ? [] : files), [files, isGuest]);
 
-  const handleBackToMap = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/");
+  const totalSizeBytes = useMemo(() => {
+    return visibleFiles.reduce((acc, f) => acc + (f.sizeBytes || 0), 0);
+  }, [visibleFiles]);
+
+  // Guard akses autentikasi bila aksi dipicu dalam Mode Tamu
+  const requireAuth = useCallback((): boolean => {
+    if (supabaseAuthService.getCurrentUser().isGuest) {
+      setIsAuthModalVisible(true);
+      return false;
     }
-  }, [router]);
+    return true;
+  }, []);
 
   const handleOpenFile = useCallback((file: VaultFile) => {
     setSelectedFile(file);
@@ -132,67 +161,33 @@ export default function VaultScreen() {
     setSelectedFile(null);
   }, []);
 
-  const [jitActionType, setJitActionType] = useState<"import" | "gallery" | "camera">("import");
-
-  // State pengguna untuk mendeteksi mode tamu (warga belum terverifikasi)
-  const [authUser, setAuthUser] = useState(() => supabaseAuthService.getCurrentUser());
-
-  useEffect(() => {
-    const unsub = supabaseAuthService.subscribe((u: AuthUser) => {
-      setAuthUser(u);
-    });
-    return unsub;
-  }, []);
-
-  // Guard pembatasan akses tambah berkas untuk warga yang belum terverifikasi (Mode Tamu / Read-Only)
-  const checkGuestAndWarn = useCallback((): boolean => {
-    const user = supabaseAuthService.getCurrentUser();
-    if (user.isGuest) {
-      Alert.alert(
-        "Akses Tambah Dokumen Terbatas (Read-Only)",
-        "Warga yang belum terverifikasi hanya dapat melihat berkas (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat menambah dokumen, foto bukti lapangan, atau catatan ke dalam brankas.",
-        [
-          { text: "Batal", style: "cancel" },
-          {
-            text: "Buka Profil / Masuk",
-            onPress: () => router.push("/profile"),
-          },
-        ]
-      );
-      return true;
-    }
-    return false;
-  }, [router]);
-
   const handleOpenAddOptions = useCallback(() => {
-    if (checkGuestAndWarn()) return;
+    if (!requireAuth()) return;
     setIsAddOptionsVisible(true);
-  }, [checkGuestAndWarn]);
+  }, [requireAuth]);
 
   const handleTriggerImport = useCallback(() => {
-    if (checkGuestAndWarn()) return;
+    if (!requireAuth()) return;
     setJitActionType("import");
     setIsJitModalVisible(true);
-  }, [checkGuestAndWarn]);
+  }, [requireAuth]);
 
   const handleTriggerImportImage = useCallback(() => {
-    if (checkGuestAndWarn()) return;
+    if (!requireAuth()) return;
     setJitActionType("gallery");
     setIsJitModalVisible(true);
-  }, [checkGuestAndWarn]);
+  }, [requireAuth]);
 
   const handleTriggerTakePhoto = useCallback(() => {
-    if (checkGuestAndWarn()) return;
+    if (!requireAuth()) return;
     setJitActionType("camera");
     setIsJitModalVisible(true);
-  }, [checkGuestAndWarn]);
+  }, [requireAuth]);
 
   const handleConfirmImport = useCallback(async () => {
-    if (checkGuestAndWarn()) {
-      setIsJitModalVisible(false);
-      return;
-    }
     setIsJitModalVisible(false);
+    if (!requireAuth()) return;
+
     let success = false;
     if (jitActionType === "camera") {
       success = await takeCameraPhoto();
@@ -202,92 +197,80 @@ export default function VaultScreen() {
       success = await importDocument();
     }
     if (success) {
-      showTimedSuccessToast(
-        "Berkas berhasil diamankan di Scoped Storage privat!",
-      );
+      showToast("Berkas berhasil disimpan.", "success");
     }
-  }, [jitActionType, importDocument, importImage, takeCameraPhoto, showTimedSuccessToast, checkGuestAndWarn]);
+  }, [
+    jitActionType,
+    importDocument,
+    importImage,
+    takeCameraPhoto,
+    showToast,
+    requireAuth,
+  ]);
 
-  const handleCancelImport = useCallback(() => {
-    setIsJitModalVisible(false);
-  }, []);
-
-  /**
-   * Membuka modal pembuatan dokumen laporan nyata dengan pilihan ukuran MB
-   */
   const handleOpenCreateModal = useCallback(() => {
-    if (checkGuestAndWarn()) return;
+    if (!requireAuth()) return;
     setIsCreateModalVisible(true);
-  }, [checkGuestAndWarn]);
+  }, [requireAuth]);
 
   const handleSubmitCreateDocument = useCallback(async () => {
-    if (checkGuestAndWarn()) {
-      setIsCreateModalVisible(false);
-      return;
-    }
+    setIsCreateModalVisible(false);
+    if (!requireAuth()) return;
+
     const cleanTitle = docTitle.trim() || `Dokumen_Bukti_${Date.now()}`;
     const timestamp = new Date().toLocaleString("id-ID");
-    const structuredContent = `DOKUMEN BUKTI LAPANGAN CIVIC PULSE (SDG 11)
+    const structuredContent = `DOKUMEN BUKTI LAPANGAN CIVIC PULSE
 Judul Dokumen: ${cleanTitle}
 Waktu Pencatatan: ${timestamp}
-Kategori Berkas: ${docCategory === "photo" ? "Lampiran Foto Resolusi Tinggi" : "Dokumen Laporan Mitigasi (PDF)"}
-Kapasitas Paket Data: ${docSizeMb.toFixed(2)} MB
-Catatan Teknis Lapangan:
+Kategori Berkas: ${docCategory === "photo" ? "Foto Resolusi Tinggi" : "Dokumen PDF"}
+Kapasitas: ${docSizeMb.toFixed(2)} MB
+Catatan:
 ${docNotes.trim() || "-"}`;
 
-    setIsCreateModalVisible(false);
     const success = await addDemoReport(
       cleanTitle,
       structuredContent,
       docCategory,
-      docSizeMb,
+      docSizeMb
     );
 
     if (success) {
-      showTimedSuccessToast(
-        `Dokumen "${cleanTitle}" (${docSizeMb.toFixed(2)} MB) berhasil disimpan di Vault!`,
-      );
+      showToast(`Dokumen "${cleanTitle}" berhasil disimpan.`, "success");
     }
-  }, [
-    docTitle,
-    docNotes,
-    docCategory,
-    docSizeMb,
-    addDemoReport,
-    showTimedSuccessToast,
-    checkGuestAndWarn,
-  ]);
+  }, [docTitle, docNotes, docCategory, docSizeMb, addDemoReport, showToast, requireAuth]);
 
   const handleDeleteFile = useCallback(
     async (id: string) => {
+      if (!requireAuth()) return;
       const success = await deleteFile(id);
       if (success) {
-        showTimedSuccessToast(
-          "Berkas fisik dan metadata berhasil dihapus dari vault.",
-        );
+        showToast("Berkas berhasil dihapus.", "success");
       }
     },
-    [deleteFile, showTimedSuccessToast],
+    [deleteFile, showToast, requireAuth]
+  );
+
+  const handleConfirmDeleteFile = useCallback(
+    (file: VaultFile) => {
+      Alert.alert(
+        "Hapus Berkas",
+        `Hapus "${file.displayName}" dari penyimpanan dokumen?`,
+        [
+          { text: "Batal", style: "cancel" },
+          {
+            text: "Hapus",
+            style: "destructive",
+            onPress: () => void handleDeleteFile(file.id),
+          },
+        ]
+      );
+    },
+    [handleDeleteFile]
   );
 
   const handleUseAsReportEvidence = useCallback(
     (file: VaultFile) => {
-      const user = supabaseAuthService.getCurrentUser();
-      if (user.isGuest) {
-        Alert.alert(
-          "Akses Pelaporan Terbatas (Read-Only)",
-          "Warga yang belum terverifikasi hanya dapat membaca dan memantau laporan bencana (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat melaporkan bencana dengan lampiran berkas ini.",
-          [
-            { text: "Batal", style: "cancel" },
-            {
-              text: "Buka Profil / Masuk",
-              onPress: () => router.push("/profile"),
-            },
-          ]
-        );
-        return;
-      }
-
+      if (!requireAuth()) return;
       setIsPreviewVisible(false);
       router.push({
         pathname: "/reports",
@@ -298,113 +281,184 @@ ${docNotes.trim() || "-"}`;
         },
       } as any);
     },
-    [router],
+    [router, requireAuth]
   );
 
   return (
-    <View
-      style={[
-        styles.container,
-        { paddingTop: insets.top, paddingBottom: insets.bottom },
-      ]}
-    >
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar style="dark" />
 
       <View style={[styles.contentWrapper, centeredContainerStyle]}>
-        {/* Header Bar dengan Ringkasan Metrik (KB / MB) */}
+        {/* Header Minimalis + Summary Strip */}
         <VaultHeader
           onRefresh={refreshFiles}
+          onAddFile={handleOpenAddOptions}
+          canAddFile={!isGuest}
           isRefreshing={loading}
-          totalFiles={files.length}
+          isImporting={isImporting}
+          totalFiles={visibleFiles.length}
           totalSizeBytes={totalSizeBytes}
+          storageStatusLabel={isGuest ? "Terbatas" : "Aman"}
+          storageStatusTone={isGuest ? "warning" : "success"}
+        />
+
+        <FeedbackToast
+          message={toastMessage || error}
+          type={error && !toastMessage ? "error" : toastType}
+          onDismiss={() => setToastMessage(null)}
         />
 
         <ScrollView
           style={styles.scrollArea}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={loading}
               onRefresh={refreshFiles}
-              tintColor="#208AEF"
-              colors={["#208AEF"]}
+              tintColor={THEME.colors.primary}
+              colors={[THEME.colors.primary]}
             />
           }
         >
-          {/* Success Feedback Toast */}
-          {successMessage && (
-            <View style={styles.successBanner}>
-              <Text style={styles.successText}>✅ {successMessage}</Text>
-              <TouchableOpacity onPress={() => setSuccessMessage(null)}>
-                <Text style={styles.bannerCloseText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* Error banner jika ada kegagalan operasi berkas */}
-          {error && (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorText}>⚠️ {error}</Text>
-            </View>
-          )}
-
-          {/* Banner Peringatan Read-Only untuk Warga Belum Terverifikasi */}
-          {authUser.isGuest && (
-            <View style={styles.guestReadOnlyCard}>
-              <View style={styles.guestBannerContent}>
-                <Text style={styles.guestBannerIcon}>🔒</Text>
-                <View style={styles.guestBannerTextWrapper}>
-                  <Text style={styles.guestBannerTitle}>
-                    Mode Tamu: Akses Dokumen Read-Only
-                  </Text>
-                  <Text style={styles.guestBannerDesc}>
-                    Warga yang belum terverifikasi hanya dapat melihat berkas dokumen (Read-Only). Masuk atau daftarkan akun di Profil untuk menambah berkas bukti baru.
-                  </Text>
-                </View>
-              </View>
+          {/* Compact Guest Inline Banner (Menggantikan Warning Card Kuning Besar) */}
+          {isGuest && (
+            <View style={styles.guestInlineBanner}>
+              <CivicIcon name="lock" size={16} color={THEME.colors.warning} />
+              <Text style={styles.guestInlineText} numberOfLines={2}>
+                Akses terbatas. Masuk untuk menambah berkas.
+              </Text>
               <TouchableOpacity
-                style={styles.guestBannerActionBtn}
-                activeOpacity={0.8}
-                onPress={() => router.push("/profile")}
+                onPress={() => setIsAuthModalVisible(true)}
+                activeOpacity={0.7}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Masuk"
               >
-                <Text style={styles.guestBannerActionText}>Buka Profil / Masuk →</Text>
+                <Text style={styles.guestInlineAction}>Masuk</Text>
               </TouchableOpacity>
             </View>
           )}
 
-          {/* Daftar Berkas & Bukti Laporan Lapangan */}
-          {files.length === 0 && !loading ? (
+          {/* Daftar Berkas atau Empty State Minimalis */}
+          {visibleFiles.length === 0 && !loading ? (
             <VaultEmptyState
               onAddFile={handleOpenAddOptions}
+              onPressLogin={() => setIsAuthModalVisible(true)}
+              isGuest={isGuest}
               isImporting={isImporting}
             />
           ) : (
             <VaultFileList
-              files={files}
+              files={visibleFiles}
               onOpenFile={handleOpenFile}
-              onDeleteFile={handleDeleteFile}
-              onAddFile={handleOpenAddOptions}
-              isImporting={isImporting}
+              onOpenFileMenu={(file) => setMenuFile(file)}
             />
           )}
 
-          {/* Ringkasan Keamanan & Privasi Ringkas di Bagian Bawah */}
-          <View style={styles.privacyNoticeCard}>
-            <View style={styles.privacyNoticeHeader}>
-              <View style={styles.privacyShieldDot} />
-              <Text style={styles.privacyNoticeTitle}>Penyimpanan Terisolasi (Scoped Storage)</Text>
-            </View>
-            <Text style={styles.privacyNoticeDesc}>
-              Semua berkas dan dokumen bukti laporan dienkripsi dan diisolasi secara aman di dalam sandbox perangkat. Kredensial akun dilindungi oleh Hardware Keystore yang dapat dikelola melalui tab Profil.
-            </Text>
+          {/* Ringkasan Keamanan Penyimpanan (Compact Menu, Detail di Bottom Sheet) */}
+          <View style={styles.securityMenuWrap}>
+            <SettingsSection>
+              <SettingsRow
+                icon="lock"
+                iconColor={THEME.colors.success}
+                iconBg={THEME.colors.successBg}
+                label="Keamanan Penyimpanan"
+                badgeLabel="Aman"
+                badgeTone="success"
+                showChevron
+                isLast
+                onPress={() => setIsSecuritySheetVisible(true)}
+              />
+            </SettingsSection>
           </View>
-
-          <View style={styles.bottomSpacer} />
         </ScrollView>
       </View>
 
-      {/* Modal Pilihan Tambah Berkas (Action Sheet Minimalis) */}
+      {/* Overflow Menu Bottom Sheet untuk Item Berkas */}
+      <Modal
+        visible={menuFile !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuFile(null)}
+      >
+        <TouchableOpacity
+          style={styles.sheetBackdrop}
+          activeOpacity={1}
+          onPress={() => setMenuFile(null)}
+        >
+          <View style={styles.sheetCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle} numberOfLines={1}>
+                {menuFile?.displayName}
+              </Text>
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setMenuFile(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup"
+              >
+                <CivicIcon name="close" size={16} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.sheetList}>
+              <TouchableOpacity
+                style={styles.sheetOption}
+                activeOpacity={0.7}
+                onPress={() => {
+                  const target = menuFile;
+                  setMenuFile(null);
+                  if (target) handleOpenFile(target);
+                }}
+              >
+                <View style={[styles.optionIcon, { backgroundColor: THEME.colors.primaryLight }]}>
+                  <CivicIcon name="eye" size={18} color={THEME.colors.primary} />
+                </View>
+                <Text style={styles.optionLabel}>Lihat Berkas</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sheetOption}
+                activeOpacity={0.7}
+                onPress={() => {
+                  const target = menuFile;
+                  setMenuFile(null);
+                  if (target) handleUseAsReportEvidence(target);
+                }}
+              >
+                <View style={[styles.optionIcon, { backgroundColor: THEME.colors.surfaceMuted }]}>
+                  <CivicIcon name="report" size={18} color={THEME.colors.textPrimary} />
+                </View>
+                <Text style={styles.optionLabel}>Gunakan di Laporan</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sheetOption}
+                activeOpacity={0.7}
+                onPress={() => {
+                  const target = menuFile;
+                  setMenuFile(null);
+                  if (target) handleConfirmDeleteFile(target);
+                }}
+              >
+                <View style={[styles.optionIcon, { backgroundColor: THEME.colors.dangerBg }]}>
+                  <CivicIcon name="trash" size={18} color={THEME.colors.danger} />
+                </View>
+                <Text style={[styles.optionLabel, { color: THEME.colors.danger }]}>
+                  Hapus Berkas
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Bottom Sheet: Tambah Berkas */}
       <Modal
         visible={isAddOptionsVisible}
         transparent
@@ -412,113 +466,128 @@ ${docNotes.trim() || "-"}`;
         onRequestClose={() => setIsAddOptionsVisible(false)}
       >
         <TouchableOpacity
-          style={styles.actionModalBackdrop}
+          style={styles.sheetBackdrop}
           activeOpacity={1}
           onPress={() => setIsAddOptionsVisible(false)}
         >
-          <View style={styles.actionSheetCard}>
-            <View style={styles.actionSheetHeader}>
-              <Text style={styles.actionSheetTitle}>Tambah Berkas Bukti</Text>
-              <Text style={styles.actionSheetSubtitle}>
-                Pilih metode penambahan berkas ke dalam penyimpanan dokumen aman
-              </Text>
+          <View style={styles.sheetCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Tambah Berkas</Text>
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setIsAddOptionsVisible(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup"
+              >
+                <CivicIcon name="close" size={16} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
             </View>
 
-            <View style={styles.actionOptionList}>
+            <View style={styles.sheetList}>
               <TouchableOpacity
-                style={styles.actionOptionItem}
+                style={styles.sheetOption}
                 activeOpacity={0.7}
                 onPress={() => {
                   setIsAddOptionsVisible(false);
                   handleTriggerTakePhoto();
                 }}
-                accessibilityRole="button"
-                accessibilityLabel="Ambil Foto Kamera"
               >
-                <View style={[styles.actionIconBadge, { backgroundColor: "#EFF6FF" }]}>
-                  <Text style={[styles.actionBadgeText, { color: "#2563EB" }]}>CAM</Text>
+                <View style={[styles.optionIcon, { backgroundColor: THEME.colors.primaryLight }]}>
+                  <CivicIcon name="camera" size={18} color={THEME.colors.primary} />
                 </View>
-                <View style={styles.actionOptionTextBox}>
-                  <Text style={styles.actionOptionTitle}>Ambil Foto (Kamera)</Text>
-                  <Text style={styles.actionOptionDesc}>
-                    Buka kamera untuk mengambil foto dokumentasi langsung di lokasi
-                  </Text>
+                <View style={styles.optionTextCol}>
+                  <Text style={styles.optionLabel}>Ambil Foto</Text>
+                  <Text style={styles.optionSub}>Buka kamera perangkat</Text>
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.actionOptionItem}
+                style={styles.sheetOption}
                 activeOpacity={0.7}
                 onPress={() => {
                   setIsAddOptionsVisible(false);
                   handleTriggerImportImage();
                 }}
-                accessibilityRole="button"
-                accessibilityLabel="Pilih Foto dari Galeri"
               >
-                <View style={[styles.actionIconBadge, { backgroundColor: "#F0FDF4" }]}>
-                  <Text style={[styles.actionBadgeText, { color: "#16A34A" }]}>IMG</Text>
+                <View style={[styles.optionIcon, { backgroundColor: THEME.colors.successBg }]}>
+                  <CivicIcon name="image" size={18} color={THEME.colors.success} />
                 </View>
-                <View style={styles.actionOptionTextBox}>
-                  <Text style={styles.actionOptionTitle}>Pilih dari Galeri</Text>
-                  <Text style={styles.actionOptionDesc}>
-                    Pilih foto dokumentasi yang tersimpan di galeri perangkat
-                  </Text>
+                <View style={styles.optionTextCol}>
+                  <Text style={styles.optionLabel}>Pilih dari Galeri</Text>
+                  <Text style={styles.optionSub}>Impor gambar dari perangkat</Text>
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.actionOptionItem}
+                style={styles.sheetOption}
                 activeOpacity={0.7}
                 onPress={() => {
                   setIsAddOptionsVisible(false);
                   handleTriggerImport();
                 }}
-                accessibilityRole="button"
-                accessibilityLabel="Pilih Dokumen PDF"
               >
-                <View style={[styles.actionIconBadge, { backgroundColor: "#EEF2FF" }]}>
-                  <Text style={[styles.actionBadgeText, { color: "#4F46E5" }]}>PDF</Text>
+                <View
+                  style={[styles.optionIcon, { backgroundColor: THEME.colors.adminAccentLight }]}
+                >
+                  <CivicIcon name="file" size={18} color={THEME.colors.adminAccent} />
                 </View>
-                <View style={styles.actionOptionTextBox}>
-                  <Text style={styles.actionOptionTitle}>Pilih Dokumen PDF</Text>
-                  <Text style={styles.actionOptionDesc}>
-                    Impor berkas dokumen berita acara atau laporan teknis
-                  </Text>
+                <View style={styles.optionTextCol}>
+                  <Text style={styles.optionLabel}>Pilih Dokumen PDF</Text>
+                  <Text style={styles.optionSub}>Impor berkas laporan atau arsip</Text>
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.actionOptionItem}
+                style={styles.sheetOption}
                 activeOpacity={0.7}
                 onPress={() => {
                   setIsAddOptionsVisible(false);
                   handleOpenCreateModal();
                 }}
-                accessibilityRole="button"
-                accessibilityLabel="Catatan Bukti Kustom"
               >
-                <View style={[styles.actionIconBadge, { backgroundColor: "#F8FAFC" }]}>
-                  <Text style={[styles.actionBadgeText, { color: "#475569" }]}>DOC</Text>
+                <View style={[styles.optionIcon, { backgroundColor: THEME.colors.surfaceMuted }]}>
+                  <CivicIcon name="edit" size={18} color={THEME.colors.textSecondary} />
                 </View>
-                <View style={styles.actionOptionTextBox}>
-                  <Text style={styles.actionOptionTitle}>Catatan Bukti Kustom</Text>
-                  <Text style={styles.actionOptionDesc}>
-                    Buat catatan bukti tertulis baru dengan simulasi paket data
-                  </Text>
+                <View style={styles.optionTextCol}>
+                  <Text style={styles.optionLabel}>Catatan Bukti</Text>
+                  <Text style={styles.optionSub}>Buat berkas catatan lapangan baru</Text>
                 </View>
               </TouchableOpacity>
             </View>
+          </View>
+        </TouchableOpacity>
+      </Modal>
 
-            <TouchableOpacity
-              style={styles.actionCancelBtn}
-              activeOpacity={0.8}
-              onPress={() => setIsAddOptionsVisible(false)}
-              accessibilityRole="button"
-              accessibilityLabel="Batal tambah berkas"
-            >
-              <Text style={styles.actionCancelBtnText}>Batal</Text>
-            </TouchableOpacity>
+      {/* Bottom Sheet: Detail Keamanan Penyimpanan */}
+      <Modal
+        visible={isSecuritySheetVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsSecuritySheetVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.sheetBackdrop}
+          activeOpacity={1}
+          onPress={() => setIsSecuritySheetVisible(false)}
+        >
+          <View style={styles.sheetCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Keamanan Penyimpanan</Text>
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setIsSecuritySheetVisible(false)}
+              >
+                <CivicIcon name="close" size={16} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.securityDetailStatus}>
+              <Text style={styles.securityDetailLabel}>Isolasi Berkas</Text>
+              <StatusBadge label="Aktif & Terisolasi" tone="success" />
+            </View>
+            <Text style={styles.securityDetailParagraph}>
+              Seluruh berkas bukti yang diimpor disimpan di dalam ruang penyimpanan privat aplikasi
+              (Scoped Storage / App Sandbox) sehingga tidak mudah diakses aplikasi lain.
+            </Text>
           </View>
         </TouchableOpacity>
       </Modal>
@@ -534,15 +603,15 @@ ${docNotes.trim() || "-"}`;
         />
       )}
 
-      {/* Modal Edukasi Just-In-Time Permission & Scoped Storage */}
+      {/* Modal JIT Permission */}
       <VaultJitModal
         visible={isJitModalVisible}
         onConfirm={handleConfirmImport}
-        onCancel={handleCancelImport}
+        onCancel={() => setIsJitModalVisible(false)}
         actionType={jitActionType}
       />
 
-      {/* Modal Form Buat Dokumen & Paket Bukti Baru (Input Real Data & Ukuran MB) */}
+      {/* Modal Form Buat Catatan Bukti */}
       <Modal
         visible={isCreateModalVisible}
         transparent
@@ -551,32 +620,27 @@ ${docNotes.trim() || "-"}`;
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                📝 Buat Dokumen & Bukti Baru
-              </Text>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Buat Catatan Bukti</Text>
               <TouchableOpacity
                 onPress={() => setIsCreateModalVisible(false)}
-                style={styles.modalCloseBtn}
+                style={styles.sheetCloseBtn}
               >
-                <Text style={styles.modalCloseText}>✕</Text>
+                <CivicIcon name="close" size={16} color={THEME.colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView
-              style={styles.modalBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              <Text style={styles.fieldLabel}>Nama / Judul Dokumen:</Text>
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              <Text style={styles.fieldLabel}>Nama dokumen</Text>
               <TextInput
                 style={styles.textInput}
                 value={docTitle}
                 onChangeText={setDocTitle}
                 placeholder="Contoh: Bukti_Banjir_Soekarno_Hatta"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={THEME.colors.textTertiary}
               />
 
-              <Text style={styles.fieldLabel}>Kategori Berkas:</Text>
+              <Text style={styles.fieldLabel}>Kategori</Text>
               <View style={styles.pillRow}>
                 <TouchableOpacity
                   style={[
@@ -591,15 +655,12 @@ ${docNotes.trim() || "-"}`;
                       docCategory === "document" && styles.choicePillTextActive,
                     ]}
                   >
-                    📄 Dokumen PDF
+                    Dokumen PDF
                   </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[
-                    styles.choicePill,
-                    docCategory === "photo" && styles.choicePillActive,
-                  ]}
+                  style={[styles.choicePill, docCategory === "photo" && styles.choicePillActive]}
                   onPress={() => setDocCategory("photo")}
                 >
                   <Text
@@ -608,12 +669,12 @@ ${docNotes.trim() || "-"}`;
                       docCategory === "photo" && styles.choicePillTextActive,
                     ]}
                   >
-                    📷 Foto Bukti High-Res
+                    Foto Bukti
                   </Text>
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.fieldLabel}>Ukuran Paket Berkas (MB):</Text>
+              <Text style={styles.fieldLabel}>Ukuran berkas</Text>
               <View style={styles.sizeGrid}>
                 {SIZE_PRESETS_MB.map((preset) => {
                   const active = docSizeMb === preset.value;
@@ -623,12 +684,7 @@ ${docNotes.trim() || "-"}`;
                       style={[styles.sizeChip, active && styles.sizeChipActive]}
                       onPress={() => setDocSizeMb(preset.value)}
                     >
-                      <Text
-                        style={[
-                          styles.sizeChipText,
-                          active && styles.sizeChipTextActive,
-                        ]}
-                      >
+                      <Text style={[styles.sizeChipText, active && styles.sizeChipTextActive]}>
                         {preset.label}
                       </Text>
                     </TouchableOpacity>
@@ -636,17 +692,15 @@ ${docNotes.trim() || "-"}`;
                 })}
               </View>
 
-              <Text style={styles.fieldLabel}>
-                Catatan / Isi Laporan Bukti:
-              </Text>
+              <Text style={styles.fieldLabel}>Catatan</Text>
               <TextInput
                 style={[styles.textInput, styles.textArea]}
                 value={docNotes}
                 onChangeText={setDocNotes}
                 multiline
                 numberOfLines={3}
-                placeholder="Masukkan rincian lokasi, kondisi kerusakan, dan tindakan..."
-                placeholderTextColor="#94A3B8"
+                placeholder="Rincian lokasi dan kondisi..."
+                placeholderTextColor={THEME.colors.textTertiary}
               />
             </ScrollView>
 
@@ -660,10 +714,10 @@ ${docNotes.trim() || "-"}`;
 
               <TouchableOpacity
                 style={styles.submitModalBtn}
-                onPress={handleSubmitCreateDocument}
+                onPress={() => void handleSubmitCreateDocument()}
               >
                 <Text style={styles.submitModalBtnText}>
-                  💾 Simpan ({docSizeMb.toFixed(1)} MB)
+                  Simpan ({docSizeMb.toFixed(1)} MB)
                 </Text>
               </TouchableOpacity>
             </View>
@@ -671,7 +725,14 @@ ${docNotes.trim() || "-"}`;
         </View>
       </Modal>
 
-      {/* Floating Pill Bottom Navigation (Sesuai Desain Referensi) */}
+      {/* Modal Autentikasi Langsung untuk Tamu */}
+      <AuthModal
+        visible={isAuthModalVisible}
+        initialMode="login"
+        onClose={() => setIsAuthModalVisible(false)}
+      />
+
+      {/* Bottom Navigation */}
       <FloatingNavBar currentTab="vault" />
     </View>
   );
@@ -680,172 +741,166 @@ ${docNotes.trim() || "-"}`;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: THEME.colors.background,
   },
   contentWrapper: {
     flex: 1,
+    width: "100%",
   },
   scrollArea: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
   },
   scrollContent: {
-    paddingBottom: 24,
+    paddingHorizontal: THEME.spacing.screen,
+    paddingTop: THEME.spacing.xs,
   },
-  successBanner: {
-    backgroundColor: "#F0FDF4",
+  guestInlineBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: THEME.colors.warningBg,
     borderWidth: 1,
-    borderColor: "#BBF7D0",
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 10,
-    padding: 12,
+    borderColor: "#FDE68A",
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: THEME.spacing.md,
+    paddingVertical: 11,
+    gap: THEME.spacing.sm,
+    marginBottom: THEME.spacing.lg,
+  },
+  guestInlineText: {
+    flex: 1,
+    fontSize: 13,
+    color: "#92400E",
+    lineHeight: 18,
+  },
+  guestInlineAction: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: THEME.colors.primary,
+    paddingHorizontal: 4,
+  },
+  securityMenuWrap: {
+    marginTop: THEME.spacing.xl,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "flex-end",
+    padding: THEME.spacing.lg,
+  },
+  sheetCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: THEME.spacing.screen,
+    marginBottom: THEME.spacing.sm,
+  },
+  sheetHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    marginBottom: THEME.spacing.md,
+    gap: THEME.spacing.sm,
   },
-  successText: {
-    color: "#166534",
-    fontSize: 12,
-    fontWeight: "600",
+  sheetTitle: {
     flex: 1,
-    marginRight: 8,
-  },
-  bannerCloseText: {
-    color: "#166534",
-    fontSize: 14,
-    fontWeight: "bold",
-  },
-  errorBanner: {
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FECACA",
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 10,
-    padding: 12,
-  },
-  errorText: {
-    color: "#991B1B",
-    fontSize: 12,
+    fontSize: 16.5,
     fontWeight: "600",
+    color: THEME.colors.textPrimary,
   },
-  guestReadOnlyCard: {
-    backgroundColor: "#FFFBEB",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#FDE68A",
-    padding: 14,
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.colors.surfaceMuted,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  guestBannerContent: {
+  sheetList: {
+    gap: THEME.spacing.sm,
+  },
+  sheetOption: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
+    paddingVertical: 10,
+    paddingHorizontal: THEME.spacing.md,
+    borderRadius: THEME.radius.md,
+    backgroundColor: THEME.colors.background,
+    minHeight: 52,
+    gap: THEME.spacing.md,
   },
-  guestBannerIcon: {
-    fontSize: 18,
-    marginRight: 10,
+  optionIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  optionTextCol: {
+    flex: 1,
+  },
+  optionLabel: {
+    fontSize: 14.5,
+    fontWeight: "500",
+    color: THEME.colors.textPrimary,
+  },
+  optionSub: {
+    fontSize: 12,
+    color: THEME.colors.textSecondary,
     marginTop: 1,
   },
-  guestBannerTextWrapper: {
-    flex: 1,
+  securityDetailStatus: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: THEME.colors.background,
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: THEME.spacing.md,
+    paddingVertical: 10,
+    marginBottom: THEME.spacing.md,
   },
-  guestBannerTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#92400E",
-    marginBottom: 3,
+  securityDetailLabel: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: THEME.colors.textPrimary,
   },
-  guestBannerDesc: {
-    fontSize: 11.5,
-    color: "#B45309",
-    lineHeight: 16,
-  },
-  guestBannerActionBtn: {
-    marginTop: 10,
-    alignSelf: "flex-start",
-    backgroundColor: "#D97706",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  guestBannerActionText: {
-    fontSize: 11.5,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-  bottomSpacer: {
-    height: 110,
+  securityDetailParagraph: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: THEME.colors.textSecondary,
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
+    backgroundColor: "rgba(15, 23, 42, 0.5)",
     justifyContent: "center",
     alignItems: "center",
-    padding: 18,
+    padding: THEME.spacing.screen,
   },
   modalCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 18,
-    padding: 18,
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: THEME.spacing.screen,
     width: "100%",
     maxWidth: 440,
-    maxHeight: "88%",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
-    paddingBottom: 10,
-    marginBottom: 12,
-  },
-  modalTitle: {
-    fontSize: 15.5,
-    fontWeight: "800",
-    color: "#0F172A",
-  },
-  modalCloseBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: "#F1F5F9",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalCloseText: {
-    fontSize: 13,
-    fontWeight: "bold",
-    color: "#64748B",
+    maxHeight: "86%",
   },
   modalBody: {
-    marginBottom: 14,
+    marginBottom: THEME.spacing.lg,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#334155",
+    fontSize: 13,
+    fontWeight: "500",
+    color: THEME.colors.textSecondary,
     marginBottom: 6,
-    marginTop: 6,
+    marginTop: THEME.spacing.sm,
   },
   textInput: {
-    backgroundColor: "#F8FAFC",
+    backgroundColor: THEME.colors.background,
     borderWidth: 1,
-    borderColor: "#CBD5E1",
-    borderRadius: 8,
+    borderColor: THEME.colors.border,
+    borderRadius: THEME.radius.md,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 12.5,
-    color: "#0F172A",
-    fontWeight: "500",
+    paddingVertical: 10,
+    fontSize: 14,
+    color: THEME.colors.textPrimary,
   },
   textArea: {
     minHeight: 72,
@@ -853,298 +908,84 @@ const styles = StyleSheet.create({
   },
   pillRow: {
     flexDirection: "row",
-    gap: 8,
-    marginBottom: 6,
+    gap: THEME.spacing.sm,
+    marginBottom: THEME.spacing.xs,
   },
   choicePill: {
     flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    paddingVertical: 10,
+    borderRadius: THEME.radius.md,
     borderWidth: 1,
-    borderColor: "#CBD5E1",
-    backgroundColor: "#F8FAFC",
+    borderColor: THEME.colors.border,
+    backgroundColor: THEME.colors.background,
     alignItems: "center",
   },
   choicePillActive: {
-    backgroundColor: "#EFF6FF",
-    borderColor: "#208AEF",
+    backgroundColor: THEME.colors.primaryLight,
+    borderColor: THEME.colors.primary,
   },
   choicePillText: {
-    fontSize: 11.5,
-    fontWeight: "700",
-    color: "#475569",
+    fontSize: 13,
+    fontWeight: "500",
+    color: THEME.colors.textSecondary,
   },
   choicePillTextActive: {
-    color: "#1D4ED8",
+    color: THEME.colors.primary,
+    fontWeight: "600",
   },
   sizeGrid: {
     gap: 6,
-    marginBottom: 6,
+    marginBottom: THEME.spacing.xs,
   },
   sizeChip: {
-    paddingVertical: 8,
+    paddingVertical: 9,
     paddingHorizontal: 12,
-    borderRadius: 8,
+    borderRadius: THEME.radius.md,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    backgroundColor: "#F8FAFC",
+    borderColor: THEME.colors.border,
+    backgroundColor: THEME.colors.background,
   },
   sizeChipActive: {
-    backgroundColor: "#208AEF",
-    borderColor: "#208AEF",
+    backgroundColor: THEME.colors.primaryLight,
+    borderColor: THEME.colors.primary,
   },
   sizeChipText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#334155",
+    fontSize: 13,
+    fontWeight: "500",
+    color: THEME.colors.textPrimary,
   },
   sizeChipTextActive: {
-    color: "#FFFFFF",
+    color: THEME.colors.primary,
+    fontWeight: "600",
   },
   modalFooter: {
     flexDirection: "row",
-    gap: 10,
+    gap: THEME.spacing.md,
   },
   cancelModalBtn: {
-    flex: 0.8,
-    backgroundColor: "#F1F5F9",
-    paddingVertical: 11,
-    borderRadius: 10,
+    flex: 1,
+    backgroundColor: THEME.colors.surfaceMuted,
+    minHeight: 44,
+    borderRadius: THEME.radius.md,
     alignItems: "center",
     justifyContent: "center",
   },
   cancelModalBtnText: {
-    color: "#475569",
-    fontSize: 12.5,
-    fontWeight: "700",
+    color: THEME.colors.textSecondary,
+    fontSize: 14,
+    fontWeight: "600",
   },
   submitModalBtn: {
     flex: 1.4,
-    backgroundColor: "#208AEF",
-    paddingVertical: 11,
-    borderRadius: 10,
+    backgroundColor: THEME.colors.primary,
+    minHeight: 44,
+    borderRadius: THEME.radius.md,
     alignItems: "center",
     justifyContent: "center",
   },
   submitModalBtnText: {
     color: "#FFFFFF",
-    fontSize: 12.5,
-    fontWeight: "800",
-  },
-  workflowCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    marginHorizontal: 16,
-    marginTop: 14,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  workflowHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 12,
-    gap: 10,
-  },
-  workflowIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "#EFF6FF",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-  },
-  workflowIcon: {
-    fontSize: 18,
-  },
-  workflowTitleBox: {
-    flex: 1,
-  },
-  workflowTitle: {
     fontSize: 14,
-    fontWeight: "800",
-    color: "#0F172A",
-  },
-  workflowSubtitle: {
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 1,
-  },
-  workflowSteps: {
-    gap: 10,
-    marginBottom: 14,
-    backgroundColor: "#F8FAFC",
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#F1F5F9",
-  },
-  stepRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-  },
-  stepNumberBadge: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: "#208AEF",
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 1,
-  },
-  stepNumberText: {
-    color: "#FFFFFF",
-    fontSize: 10,
-    fontWeight: "800",
-  },
-  stepDesc: {
-    flex: 1,
-    fontSize: 11.5,
-    color: "#334155",
-    lineHeight: 17,
-  },
-  stepBold: {
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  privacyNoticeCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    marginTop: 14,
-  },
-  privacyNoticeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 6,
-  },
-  privacyShieldDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#2563EB",
-  },
-  privacyNoticeTitle: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  privacyNoticeDesc: {
-    fontSize: 11.5,
-    color: "#64748B",
-    lineHeight: 16,
-  },
-  ctaReportBtn: {
-    backgroundColor: "#208AEF",
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  ctaReportBtnText: {
-    color: "#FFFFFF",
-    fontSize: 12.5,
-    fontWeight: "800",
-  },
-  actionModalBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.6)",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    padding: 16,
-  },
-  actionSheetCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    width: "100%",
-    maxWidth: 480,
-    padding: 20,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-    marginBottom: 20,
-  },
-  actionSheetHeader: {
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F5F9",
-    paddingBottom: 12,
-    marginBottom: 8,
-  },
-  actionSheetTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: "#0F172A",
-  },
-  actionSheetSubtitle: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  actionOptionList: {
-    gap: 8,
-    marginVertical: 10,
-  },
-  actionOptionItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    gap: 12,
-  },
-  actionIconBadge: {
-    width: 42,
-    height: 42,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionBadgeText: {
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
-  actionOptionTextBox: {
-    flex: 1,
-  },
-  actionOptionTitle: {
-    fontSize: 13.5,
-    fontWeight: "700",
-    color: "#0F172A",
-    marginBottom: 2,
-  },
-  actionOptionDesc: {
-    fontSize: 11.5,
-    color: "#64748B",
-    lineHeight: 15,
-  },
-  actionCancelBtn: {
-    marginTop: 4,
-    backgroundColor: "#F1F5F9",
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionCancelBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#475569",
+    fontWeight: "600",
   },
 });

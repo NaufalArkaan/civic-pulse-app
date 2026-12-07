@@ -11,10 +11,15 @@ import {
   SUPABASE_QUERY_LIMITS,
   UserRole,
   SupabaseEnvironmentAudit,
+  HardDeleteOutcomeCode,
+  SoftDeleteOutcomeCode,
   validateStatusTransition,
   detectForbiddenClientKey,
   auditSupabaseEnvironment,
   clampQueryLimit,
+  validateDeleteReportId,
+  isRlsDeleteError,
+  isAuthenticatedSupabaseJwt,
 } from "../../utils/supabaseSecurity";
 
 export {
@@ -24,7 +29,20 @@ export {
   auditSupabaseEnvironment,
   clampQueryLimit,
 };
-export type { UserRole, SupabaseEnvironmentAudit };
+export type {
+  UserRole,
+  SupabaseEnvironmentAudit,
+  HardDeleteOutcomeCode,
+  SoftDeleteOutcomeCode,
+};
+
+export type HardDeleteRemoteResult = {
+  confirmed: boolean;
+  code: HardDeleteOutcomeCode;
+  deletedMediaPath?: string | null;
+  error: ClassifiedError | null;
+  status: number;
+};
 
 /**
  * Supabase PostgREST Client ringan dengan proteksi timeout, pagination, dan RLS header
@@ -441,17 +459,80 @@ export class SupabaseRestClient {
   }
 
   /**
-   * Menghapus laporan secara lunak (Soft Delete / Moderasi Spam) via HTTP PATCH deleted_at
+   * Memeriksa apakah ada laporan lain di database yang masih mereferensikan media_path yang sama.
+   * Mencegah penghapusan file di Supabase Storage jika masih dipakai oleh laporan lain.
    */
-  async softDeleteReportRemote(
-    reportId: string,
-    deletedAt: string,
+  async countOtherReportsUsingMedia(
+    mediaPath: string,
+    excludeReportId: string,
     accessToken?: string | null
-  ): Promise<{ confirmed: boolean; error: ClassifiedError | null; status: number }> {
+  ): Promise<{ count: number; error: string | null }> {
+    const cleanMedia = (mediaPath || "").trim();
+    if (!cleanMedia) return { count: 0, error: null };
+
+    const audit = auditSupabaseEnvironment(this.baseUrl, this.anonKey);
+    if (!audit.isConfigured || audit.securityViolation) {
+      return { count: 1, error: "Konfigurasi Supabase belum siap." };
+    }
+
+    try {
+      const token = isAuthenticatedSupabaseJwt(accessToken) ? accessToken!.trim() : this.anonKey;
+      const params = new URLSearchParams();
+      params.set("select", "id");
+      params.set("media_path", `eq.${cleanMedia}`);
+      params.set("id", `neq.${excludeReportId}`);
+      params.set("limit", "1");
+
+      const resp = await fetch(`${this.baseUrl}/rest/v1/reports?${params.toString()}`, {
+        method: "GET",
+        headers: {
+          apikey: this.anonKey,
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      });
+
+      if (!resp.ok) {
+        // Fail-safe: jangan hapus file Storage jika pengecekan referensi gagal
+        return { count: 1, error: `Gagal memeriksa relasi media laporan (HTTP ${resp.status}).` };
+      }
+
+      const rows = (await resp.json()) as any[];
+      return { count: Array.isArray(rows) ? rows.length : 0, error: null };
+    } catch {
+      return { count: 1, error: "Gagal terhubung ke server saat memeriksa relasi file lampiran." };
+    }
+  }
+
+  /**
+   * Menghapus record laporan secara PERMANEN (SQL HARD DELETE) dari tabel `public.reports`.
+   *
+   * Keamanan & RLS:
+   * - Menggunakan operasi HTTP `DELETE /rest/v1/reports?id=eq.<id>` (bukan UPDATE deleted_at).
+   * - WAJIB menggunakan JWT Supabase terautentikasi milik Admin (`reports_delete_admin_only` RLS).
+   * - Jika RLS memblokir (0 baris terhapus sementara record masih ada di DB), mengembalikan
+   *   `FORBIDDEN` / `RLS_BLOCKED` secara jujur tanpa pernah menganggap penghapusan berhasil.
+   */
+  async hardDeleteReportRemote(
+    reportId: string,
+    accessToken?: string | null
+  ): Promise<HardDeleteRemoteResult> {
+    const idCheck = validateDeleteReportId(reportId);
+    if (!idCheck.valid) {
+      return {
+        confirmed: false,
+        code: "INVALID_ID",
+        error: classifyAppError(new Error(idCheck.reason || "ID laporan tidak valid."), 400),
+        status: 400,
+      };
+    }
+    const cleanId = idCheck.cleanId;
+
     const audit = auditSupabaseEnvironment(this.baseUrl, this.anonKey);
     if (audit.securityViolation) {
       return {
         confirmed: false,
+        code: "CONFIG_ERROR",
         error: classifyAppError(new Error(audit.securityViolation), 403),
         status: 403,
       };
@@ -460,8 +541,22 @@ export class SupabaseRestClient {
     if (!audit.isConfigured) {
       return {
         confirmed: false,
+        code: "CONFIG_ERROR",
         error: classifyAppError(new Error("Supabase environment not configured"), 0),
         status: 0,
+      };
+    }
+
+    if (!isAuthenticatedSupabaseJwt(accessToken)) {
+      return {
+        confirmed: false,
+        code: "AUTH_REQUIRED",
+        error: {
+          ...classifyAppError(new Error("Authenticated Admin JWT required for hard delete"), 401),
+          userMessage:
+            "Sesi Admin Supabase belum terautentikasi. Masuk ulang dengan akun Admin terdaftar di Supabase.",
+        },
+        status: 401,
       };
     }
 
@@ -472,49 +567,115 @@ export class SupabaseRestClient {
     );
 
     try {
-      const token = accessToken || this.anonKey;
-      const response = await fetch(
-        `${this.baseUrl}/rest/v1/reports?id=eq.${encodeURIComponent(reportId)}`,
+      const token = accessToken!.trim();
+      const deleteResponse = await fetch(
+        `${this.baseUrl}/rest/v1/reports?id=eq.${encodeURIComponent(cleanId)}`,
         {
-          method: "PATCH",
+          method: "DELETE",
           headers: {
             apikey: this.anonKey,
             Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
+            Accept: "application/json",
             Prefer: "return=representation",
           },
-          body: JSON.stringify({
-            deleted_at: deletedAt,
-            updated_at: deletedAt,
-          }),
           signal: controller.signal,
         }
       );
 
-      if (!response.ok) {
+      if (!deleteResponse.ok) {
+        let errText = "";
+        try {
+          errText = await deleteResponse.text();
+        } catch {
+          errText = "";
+        }
+
+        if (isRlsDeleteError(deleteResponse.status, errText)) {
+          return {
+            confirmed: false,
+            code: "RLS_BLOCKED",
+            error: {
+              ...classifyAppError(
+                new Error(`Supabase HARD DELETE blocked by RLS (HTTP ${deleteResponse.status})`),
+                403
+              ),
+              userMessage:
+                "Penghapusan permanen ditolak kebijakan RLS. Pastikan akun memiliki role Admin terverifikasi di Supabase.",
+            },
+            status: deleteResponse.status,
+          };
+        }
+
         return {
           confirmed: false,
+          code: "NETWORK_ERROR",
           error: classifyAppError(
-            new Error(`Supabase soft delete rejected with HTTP ${response.status}`),
-            response.status
+            new Error(`Supabase HARD DELETE failed with HTTP ${deleteResponse.status}`),
+            deleteResponse.status
           ),
-          status: response.status,
+          status: deleteResponse.status,
         };
       }
 
-      const updatedRows = await response.json();
-      const wasRowUpdated = Array.isArray(updatedRows) && updatedRows.length > 0;
+      const deletedRows = (await deleteResponse.json()) as any[];
+      if (Array.isArray(deletedRows) && deletedRows.length > 0) {
+        const deletedRow = deletedRows[0];
+        const rawMedia = deletedRow?.media_path ? String(deletedRow.media_path).trim() : null;
+        return {
+          confirmed: true,
+          code: "DELETED",
+          deletedMediaPath: rawMedia,
+          error: null,
+          status: deleteResponse.status,
+        };
+      }
+
+      // 0 baris terhapus: bedakan antara laporan tidak ditemukan vs ditolak oleh policy RLS DELETE
+      const verifyResp = await fetch(
+        `${this.baseUrl}/rest/v1/reports?id=eq.${encodeURIComponent(cleanId)}&select=id&limit=1`,
+        {
+          method: "GET",
+          headers: {
+            apikey: this.anonKey,
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+          signal: controller.signal,
+        }
+      );
+
+      if (verifyResp.ok) {
+        const stillExists = (await verifyResp.json()) as any[];
+        if (Array.isArray(stillExists) && stillExists.length > 0) {
+          return {
+            confirmed: false,
+            code: "FORBIDDEN",
+            error: {
+              ...classifyAppError(
+                new Error("DELETE affected 0 rows while record still exists (RLS denied)"),
+                403
+              ),
+              userMessage:
+                "Akses ditolak RLS: Akun ini belum memiliki hak DELETE Admin pada database Supabase.",
+            },
+            status: 403,
+          };
+        }
+      }
 
       return {
-        confirmed: wasRowUpdated,
-        error: wasRowUpdated
-          ? null
-          : classifyAppError(new Error("RLS policy blocked remote soft delete"), 403),
-        status: wasRowUpdated ? response.status : 403,
+        confirmed: false,
+        code: "NOT_FOUND",
+        error: {
+          ...classifyAppError(new Error("Report not found on remote database"), 404),
+          userMessage: "Laporan tidak ditemukan atau sudah dihapus permanen sebelumnya.",
+        },
+        status: 404,
       };
     } catch (err) {
       return {
         confirmed: false,
+        code: "NETWORK_ERROR",
         error: classifyAppError(err),
         status: 0,
       };

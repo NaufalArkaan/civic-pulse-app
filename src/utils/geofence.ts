@@ -293,6 +293,7 @@ export function buildHazardZonesFromReports(reports: CivicReport[]): DisasterHaz
     .filter(
       (r) =>
         Boolean(r) &&
+        !r.deletedAt &&
         Boolean(r.coordinate) &&
         typeof r.coordinate.latitude === "number" &&
         typeof r.coordinate.longitude === "number" &&

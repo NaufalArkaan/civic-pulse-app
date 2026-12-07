@@ -166,3 +166,113 @@ export function clampQueryLimit(requestedLimit?: number): number {
   }
   return Math.max(1, Math.min(SUPABASE_QUERY_LIMITS.MAX_LIMIT, Math.floor(requestedLimit)));
 }
+
+export type HardDeleteOutcomeCode =
+  | "DELETED"
+  | "NOT_FOUND"
+  | "FORBIDDEN"
+  | "AUTH_REQUIRED"
+  | "INVALID_ID"
+  | "RLS_BLOCKED"
+  | "STORAGE_DELETE_FAILED"
+  | "NETWORK_ERROR"
+  | "CONFIG_ERROR";
+
+/**
+ * Alias kompatibilitas untuk tipe hasil penghapusan laporan
+ */
+export type SoftDeleteOutcomeCode = HardDeleteOutcomeCode | "ALREADY_DELETED";
+
+/**
+ * Memvalidasi ID laporan sebelum melakukan operasi penghapusan permanen (HARD DELETE)
+ */
+export function validateDeleteReportId(reportId?: string | null): {
+  valid: boolean;
+  cleanId: string;
+  reason: string | null;
+} {
+  const cleanId = typeof reportId === "string" ? reportId.trim() : "";
+  if (!cleanId || cleanId.length > 160) {
+    return {
+      valid: false,
+      cleanId: "",
+      reason: "ID laporan tidak valid.",
+    };
+  }
+  return { valid: true, cleanId, reason: null };
+}
+
+/**
+ * Mengekstrak object path Supabase Storage dari media_path apabila berkas tersebut
+ * benar-benar tersimpan pada bucket `civic-reports-media`.
+ * Mengembalikan null untuk URL eksternal (Unsplash, dll.), file lokal, atau data URI.
+ */
+export function extractReportStorageObjectPath(
+  mediaPath?: string | null,
+  bucketName = "civic-reports-media"
+): string | null {
+  if (!mediaPath || typeof mediaPath !== "string") return null;
+  const trimmed = mediaPath.trim();
+  if (!trimmed) return null;
+
+  // Abaikan URI lokal dan base64 inline
+  if (
+    trimmed.startsWith("file:") ||
+    trimmed.startsWith("content:") ||
+    trimmed.startsWith("data:")
+  ) {
+    return null;
+  }
+
+  // Pola URL publik / authenticated Supabase Storage
+  const publicMarker = `/storage/v1/object/public/${bucketName}/`;
+  const authMarker = `/storage/v1/object/authenticated/${bucketName}/`;
+  const publicIdx = trimmed.indexOf(publicMarker);
+  if (publicIdx >= 0) {
+    const raw = trimmed.slice(publicIdx + publicMarker.length).split("?")[0].replace(/^\/+/, "");
+    return raw ? decodeURIComponent(raw) : null;
+  }
+  const authIdx = trimmed.indexOf(authMarker);
+  if (authIdx >= 0) {
+    const raw = trimmed.slice(authIdx + authMarker.length).split("?")[0].replace(/^\/+/, "");
+    return raw ? decodeURIComponent(raw) : null;
+  }
+
+  // Jangan hapus URL eksternal lain yang bukan milik bucket Supabase Storage
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return null;
+  }
+
+  // Pola path relatif bucket
+  if (trimmed.startsWith(`${bucketName}/`)) {
+    const raw = trimmed.slice(bucketName.length + 1).replace(/^\/+/, "");
+    return raw || null;
+  }
+  if (trimmed.startsWith("reports/")) {
+    return trimmed;
+  }
+
+  return null;
+}
+
+/**
+ * Mendeteksi penolakan kebijakan RLS PostgreSQL (kode 42501 / HTTP 401 / 403)
+ */
+export function isRlsDeleteError(httpStatus: number, responseBodyText: string): boolean {
+  return httpStatus === 401 || httpStatus === 403 || responseBodyText.includes("42501");
+}
+
+/**
+ * Alias kompatibilitas untuk pengujian sebelumnya
+ */
+export const isRlsSoftDeleteError = isRlsDeleteError;
+
+/**
+ * Memeriksa apakah token akses adalah JWT Supabase terautentikasi (bukan sesi lokal / anon key)
+ */
+export function isAuthenticatedSupabaseJwt(token?: string | null): boolean {
+  if (!token || typeof token !== "string") return false;
+  const trimmed = token.trim();
+  const parts = trimmed.split(".");
+  return trimmed.startsWith("ey") && parts.length === 3;
+}

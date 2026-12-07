@@ -46,6 +46,7 @@ export type SelectedReportCardProps = {
   distanceFormatted: string;
   onClose: () => void;
   onFocusReport?: (report: CivicReport) => void;
+  onReportSimilar?: (report: CivicReport) => void;
   insets?: EdgeInsets;
   hazardZone?: DisasterHazardZone | null;
   onViewHazardZone?: (zone: DisasterHazardZone) => void;
@@ -75,33 +76,33 @@ export type LocationStatusBannerProps = {
 export type VaultHeaderProps = {
   onBack?: () => void;
   onRefresh?: () => void;
+  onAddFile?: () => void;
+  canAddFile?: boolean;
   isRefreshing?: boolean;
+  isImporting?: boolean;
   totalFiles?: number;
   totalSizeBytes?: number;
+  storageStatusLabel?: string;
+  storageStatusTone?: "success" | "warning" | "neutral";
 };
 
 export type VaultFileItemProps = {
   item: VaultFile;
   onOpen: (file: VaultFile) => void;
-  onDelete: (id: string) => void;
+  onOpenMenu: (file: VaultFile) => void;
+  isLast?: boolean;
 };
 
 export type VaultFileListProps = {
   files: VaultFile[];
   onOpenFile: (file: VaultFile) => void;
-  onDeleteFile: (id: string) => void;
-  onImportDocument: () => void;
-  onImportImage?: () => void;
-  onTakePhoto?: () => void;
-  onCreateDemoReport: () => void;
-  isImporting?: boolean;
+  onOpenFileMenu: (file: VaultFile) => void;
 };
 
 export type VaultEmptyStateProps = {
-  onImportDocument: () => void;
-  onImportImage?: () => void;
-  onTakePhoto?: () => void;
-  onCreateDemoReport: () => void;
+  onAddFile?: () => void;
+  onPressLogin?: () => void;
+  isGuest?: boolean;
   isImporting?: boolean;
 };
 

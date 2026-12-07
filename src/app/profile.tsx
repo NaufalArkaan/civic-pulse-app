@@ -1,106 +1,101 @@
 /**
- * Civic Pulse - Modul Profil Pengguna & Autentikasi
- * Screen: ProfileScreen (Manajemen Akun Supabase & Identitas Pelapor)
- * Role: Anggota 1 (Lead System Architect) & Anggota 2 (Lead Frontend Specialist)
+ * Civic Pulse - Modul Profil Pengguna & Pengaturan Akun
+ * Screen: ProfileScreen (Modern Minimalist Civic Tech Redesign)
  *
- * Desain Minimalis & Ramah Pengguna:
- * - Struktur A: Informasi Akun (Avatar, Nama, Email, Status Tamu/Terdaftar).
- *   Jika belum login: tombol "Masuk" dan "Buat Akun".
- *   Jika login: tombol "Keluar".
- * - Struktur B: Identitas Pelapor (Nama Pelapor, Nomor Telepon, Wilayah Pantau).
- *   NIK opsional dan tersamarkan (masked) demi privasi.
- * - Struktur C: Keamanan & Privasi (Ringkasan sederhana status enkripsi & sinkronisasi).
- * - Struktur D: Pengaturan Akun (Ubah Profil, Keluar / Reset).
+ * Konsisten lintas peran:
+ * - Guest Mode: Header ringkas, Masuk / Daftar, Masuk sebagai Petugas (shield icon),
+ *   menu Identitas Pelapor, dan pengaturan Keamanan & Privasi.
+ * - Warga Terverifikasi: Header compact dengan badge "Terverifikasi" + icon button edit,
+ *   daftar Identitas Pelapor terkelompok, menu Keamanan & Sinkronisasi Data, dan Keluar Akun.
+ * - Admin BPBD: Struktur identik dengan aksen indigo (#4338CA), shield avatar,
+ *   badge "Admin BPBD", dan menu ringkas "Panel Admin".
  */
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  StyleSheet,
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  TextInput,
-  Alert,
   ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { FloatingNavBar } from "../components/common";
+
 import { AuthModal, AuthModalMode } from "../components/auth/AuthModal";
+import {
+  CivicIcon,
+  FloatingNavBar,
+  SettingsRow,
+  SettingsSection,
+  StatusBadge,
+} from "../components/common";
+import { THEME } from "../constants/theme";
+import { useNetworkState } from "../hooks/useNetworkState";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
-import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
 import { secureStorage } from "../services/secure/secureStorage";
+import { AuthUser, supabaseAuthService } from "../services/supabase/supabaseAuthService";
 import { SECURE_STORAGE_KEYS } from "../types/secure";
-import { maskNIK } from "../utils/fileValidation";
 import { isAdminRole } from "../utils/adminAuth";
+import { maskNIK } from "../utils/fileValidation";
+
+type DetailSheetTopic = "storage" | "sync" | "privacy" | null;
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { centeredContainerStyle } = useResponsiveLayout();
+  const { isConnected } = useNetworkState();
 
-  const [authUser, setAuthUser] = useState<AuthUser>(supabaseAuthService.getCurrentUser());
+  const [authUser, setAuthUser] = useState<AuthUser>(() =>
+    supabaseAuthService.getCurrentUser()
+  );
   const [isAuthModalVisible, setIsAuthModalVisible] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>("login");
 
-  const isAdmin = !authUser.isGuest && isAdminRole(authUser.role);
-
-  // Identitas Pelapor Lokal
+  // Identitas pelapor
   const [storedNIK, setStoredNIK] = useState<string | null>(null);
   const [reporterName, setReporterName] = useState<string>("Warga Civic Pulse");
   const [reporterPhone, setReporterPhone] = useState<string>("");
-  const [isEditingReporter, setIsEditingReporter] = useState<boolean>(false);
+  const [isEditModalVisible, setIsEditModalVisible] = useState<boolean>(false);
   const [inputName, setInputName] = useState<string>("");
   const [inputPhone, setInputPhone] = useState<string>("");
   const [inputNIK, setInputNIK] = useState<string>("");
-  const [loading, setLoading] = useState<boolean>(false);
-  const [isSyncingSupabase, setIsSyncingSupabase] = useState<boolean>(false);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [detailTopic, setDetailTopic] = useState<DetailSheetTopic>(null);
 
-  const handleSyncToSupabase = async () => {
-    setIsSyncingSupabase(true);
-    const res = await supabaseAuthService.syncAccountToSupabase();
-    setIsSyncingSupabase(false);
+  const isGuest = authUser.isGuest;
+  const isAdmin = !isGuest && isAdminRole(authUser.role);
+  const hasServerJwt = Boolean(supabaseAuthService.getJwtAccessToken());
+  const isAccountSynced = !isGuest && (hasServerJwt || Boolean(authUser.isSyncedWithServer));
 
-    if (res.success) {
-      Alert.alert(
-        "Sinkronisasi Berhasil",
-        "Akun Anda berhasil disinkronkan ke server Supabase Authentication (Users)!"
-      );
-    } else {
-      Alert.alert(
-        "Info Sinkronisasi Supabase",
-        res.error || "Gagal menyambung ke server Supabase."
-      );
-    }
-  };
-
-  // Berlangganan perubahan status autentikasi Supabase
   useEffect(() => {
     void supabaseAuthService.init();
     const unsubscribe = supabaseAuthService.onAuthStateChange((user) => {
       setAuthUser(user);
       if (!user.isGuest && user.fullName) {
         setReporterName(user.fullName);
-        setInputName(user.fullName);
       }
-      if (user.phone) {
-        setReporterPhone(user.phone);
-        setInputPhone(user.phone);
+      if (user.phone !== undefined) {
+        setReporterPhone(user.phone || "");
       }
     });
-
     return () => unsubscribe();
   }, []);
 
-  // Muat NIK terdaftar dari Hardware Keystore
   useEffect(() => {
     async function loadStoredNIK() {
       const res = await secureStorage.getSensitiveItem(SECURE_STORAGE_KEYS.USER_NIK);
       if (res.success && res.data) {
         setStoredNIK(res.data);
-        setInputNIK(res.data);
       }
     }
     void loadStoredNIK();
@@ -111,363 +106,555 @@ export default function ProfileScreen() {
     setIsAuthModalVisible(true);
   };
 
+  const handleOpenEditSheet = () => {
+    if (isGuest) {
+      handleOpenAuth("login");
+      return;
+    }
+    setInputName(reporterName || authUser.fullName || "");
+    setInputPhone(reporterPhone || authUser.phone || "");
+    setInputNIK(storedNIK || "");
+    setIsEditModalVisible(true);
+  };
+
   const handleSaveReporter = async () => {
-    const cleanName = inputName.trim() || authUser.fullName || "Warga Civic";
+    const cleanName = inputName.trim() || authUser.fullName || "Warga";
     const cleanPhone = inputPhone.trim();
     const cleanNik = inputNIK.trim();
 
     if (cleanNik.length > 0 && cleanNik.length < 10) {
-      Alert.alert("Validasi NIK", "Jika diisi, NIK / ID Pelapor minimal 10-16 digit angka.");
+      Alert.alert("Validasi NIK", "Jika diisi, NIK minimal 10–16 digit angka.");
       return;
     }
 
-    setLoading(true);
+    setSaving(true);
     try {
       if (cleanNik.length > 0) {
         await secureStorage.setSensitiveItem(SECURE_STORAGE_KEYS.USER_NIK, cleanNik);
         setStoredNIK(cleanNik);
+      } else if (storedNIK) {
+        await secureStorage.deleteSensitiveItem(SECURE_STORAGE_KEYS.USER_NIK);
+        setStoredNIK(null);
       }
 
       await supabaseAuthService.updateProfile(cleanName, cleanPhone);
       setReporterName(cleanName);
       setReporterPhone(cleanPhone);
-      setIsEditingReporter(false);
-      Alert.alert("Sukses", "Identitas pelapor berhasil diperbarui.");
+      setIsEditModalVisible(false);
     } catch {
-      Alert.alert("Gagal", "Terjadi kesalahan saat menyimpan data identitas.");
+      Alert.alert("Gagal", "Tidak dapat menyimpan perubahan profil.");
     } finally {
-      setLoading(false);
+      setSaving(false);
+    }
+  };
+
+  const handleSyncData = async () => {
+    if (isGuest) {
+      handleOpenAuth("login");
+      return;
+    }
+    if (!isConnected) {
+      Alert.alert("Sedang Offline", "Hubungkan ke internet untuk menyinkronkan data akun.");
+      return;
+    }
+
+    setIsSyncing(true);
+    try {
+      const res = await supabaseAuthService.syncAccountToSupabase();
+      if (res.success) {
+        Alert.alert("Sinkronisasi Berhasil", "Data akun Anda telah tersinkron dengan server.");
+      } else {
+        Alert.alert(
+          "Sinkronisasi Data",
+          res.error || "Gagal menyinkronkan data akun saat ini."
+        );
+      }
+    } finally {
+      setIsSyncing(false);
     }
   };
 
   const handleLogout = () => {
-    Alert.alert("Konfirmasi Keluar", "Apakah Anda yakin ingin keluar dari akun ini?", [
+    Alert.alert("Keluar Akun", "Anda yakin ingin keluar dari akun ini?", [
       { text: "Batal", style: "cancel" },
       {
         text: "Keluar",
         style: "destructive",
         onPress: async () => {
-          setLoading(true);
+          setSaving(true);
           await supabaseAuthService.signOut();
-          setLoading(false);
-          Alert.alert("Selesai", "Anda sekarang berada dalam Mode Tamu.");
+          setSaving(false);
         },
       },
     ]);
   };
 
-  const displayNIK = storedNIK ? maskNIK(storedNIK) : "Belum diisi (Opsional)";
   const initialLetters = (authUser.fullName || "Warga")
     .split(" ")
+    .filter(Boolean)
     .map((n) => n[0])
     .slice(0, 2)
     .join("")
     .toUpperCase();
 
+  // Status sinkronisasi aktual berdasarkan kondisi jaringan & sesi nyata
+  const syncStatusLabel = isSyncing
+    ? "Menyinkronkan..."
+    : isGuest
+    ? "Perlu Masuk"
+    : !isConnected
+    ? "Offline"
+    : isAccountSynced
+    ? "Tersinkron"
+    : "Lokal";
+
+  const syncStatusTone = isSyncing
+    ? "primary"
+    : isGuest || !isConnected
+    ? "warning"
+    : isAccountSynced
+    ? "success"
+    : "warning";
+
   return (
-    <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <StatusBar style="dark" />
 
       <View style={[styles.contentWrapper, centeredContainerStyle]}>
-        {/* Header Bersih */}
+        {/* Header Minimalis Tanpa Subjudul Berlebihan */}
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>Profil</Text>
-          <Text style={styles.headerSubtitle}>Kelola akun dan identitas pelaporan</Text>
+          <Text style={styles.pageTitle}>Profil</Text>
         </View>
 
         <ScrollView
           style={styles.scrollArea}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* A. Kartu Informasi Akun */}
-          <View style={styles.accountCard}>
-            <View style={styles.avatarRow}>
+          {/* A. Profile Header Card — Compact & Konsisten antar Guest / Citizen / Admin */}
+          <View style={styles.profileSurface}>
+            <View style={styles.profileHeaderRow}>
               <View
                 style={[
-                  styles.avatarCircle,
-                  authUser.isGuest && styles.avatarGuest,
-                  isAdmin && styles.avatarAdmin,
+                  styles.avatar,
+                  isGuest
+                    ? styles.avatarGuest
+                    : isAdmin
+                    ? styles.avatarAdmin
+                    : styles.avatarCitizen,
                 ]}
               >
-                <Text style={styles.avatarText}>
-                  {authUser.isGuest ? "G" : isAdmin ? "🛡️" : initialLetters}
-                </Text>
-              </View>
-
-              <View style={styles.accountMeta}>
-                <Text style={styles.accountName} numberOfLines={1}>
-                  {authUser.fullName}
-                </Text>
-                <Text style={styles.accountEmail} numberOfLines={1}>
-                  {authUser.isGuest ? "Mode Tamu (Tanpa Akun)" : authUser.email}
-                </Text>
-                <View
-                  style={[
-                    styles.accountStatusBadge,
-                    authUser.isGuest
-                      ? styles.statusBadgeGuest
-                      : isAdmin
-                      ? styles.statusBadgeAdmin
-                      : styles.statusBadgeRegistered,
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor: authUser.isGuest
-                          ? "#D97706"
-                          : isAdmin
-                          ? "#4338CA"
-                          : "#059669",
-                      },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.statusText,
-                      {
-                        color: authUser.isGuest
-                          ? "#D97706"
-                          : isAdmin
-                          ? "#4338CA"
-                          : "#059669",
-                      },
-                    ]}
-                  >
-                    {authUser.isGuest
-                      ? "Tamu (Read-Only)"
-                      : isAdmin
-                      ? "Admin / Koordinator BPBD"
-                      : "Warga Terverifikasi"}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Opsi Auth Masuk / Daftar jika Mode Tamu */}
-            {authUser.isGuest ? (
-              <View style={styles.guestCtaBox}>
-                <Text style={styles.guestCtaDesc}>
-                  Masuk atau buat akun untuk menautkan laporan dan menyimpan identitas secara permanen.
-                </Text>
-                <View style={styles.guestBtnRow}>
-                  <TouchableOpacity
-                    style={styles.guestLoginBtn}
-                    onPress={() => handleOpenAuth("login")}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.guestLoginBtnText}>Masuk Akun</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.guestRegisterBtn}
-                    onPress={() => handleOpenAuth("register")}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.guestRegisterBtnText}>Buat Akun</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.adminPortalLinkBtn}
-                  onPress={() => handleOpenAuth("admin_login")}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.adminPortalLinkText}>
-                    🛡️ Masuk Portal Admin / Petugas BPBD
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View>
-                {isAdmin && (
-                  <TouchableOpacity
-                    style={styles.openAdminPanelBtn}
-                    onPress={() => router.push("/admin" as any)}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={styles.openAdminPanelBtnText}>
-                      🛡️ Buka Panel Admin & Moderasi Bencana →
-                    </Text>
-                  </TouchableOpacity>
+                {isGuest ? (
+                  <CivicIcon name="user" size={22} color={THEME.colors.textSecondary} />
+                ) : isAdmin ? (
+                  <CivicIcon name="shield" size={22} color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.avatarInitials}>{initialLetters}</Text>
                 )}
+              </View>
 
-                <View style={styles.syncCardRow}>
-                  <TouchableOpacity
-                    style={styles.syncSupabaseBtn}
-                    onPress={handleSyncToSupabase}
-                    disabled={isSyncingSupabase}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.syncSupabaseBtnText}>
-                      {isSyncingSupabase ? "Menyelaraskan..." : "☁️ Sinkronkan ke Supabase"}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.signOutHeaderBtn}
-                    onPress={handleLogout}
-                    disabled={loading}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={styles.signOutHeaderBtnText}>Keluar Akun</Text>
-                  </TouchableOpacity>
+              <View style={styles.profileIdentity}>
+                <Text style={styles.profileName} numberOfLines={1}>
+                  {isGuest ? "Warga Tamu" : authUser.fullName}
+                </Text>
+                {!isGuest && (
+                  <Text style={styles.profileEmail} numberOfLines={1}>
+                    {authUser.email}
+                  </Text>
+                )}
+                <View style={styles.badgeRow}>
+                  <StatusBadge
+                    label={isGuest ? "Mode Tamu" : isAdmin ? "Admin BPBD" : "Terverifikasi"}
+                    tone={isGuest ? "warning" : isAdmin ? "admin" : "success"}
+                    showDot
+                  />
                 </View>
               </View>
-            )}
-          </View>
 
-          {/* B. Identitas Pelapor */}
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>Identitas Pelapor</Text>
-                <Text style={styles.sectionDesc}>Informasi yang dicantumkan saat membuat laporan</Text>
-              </View>
-              {!isEditingReporter && (
+              {!isGuest && (
                 <TouchableOpacity
-                  onPress={() => {
-                    setInputName(reporterName);
-                    setInputPhone(reporterPhone);
-                    setInputNIK(storedNIK || "");
-                    setIsEditingReporter(true);
-                  }}
+                  style={styles.iconEditBtn}
+                  onPress={handleOpenEditSheet}
                   activeOpacity={0.7}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ubah profil"
                 >
-                  <Text style={styles.editLink}>Ubah</Text>
+                  <CivicIcon name="edit" size={18} color={THEME.colors.textSecondary} />
                 </TouchableOpacity>
               )}
             </View>
 
-            {isEditingReporter ? (
-              <View style={styles.editForm}>
-                <Text style={styles.inputLabel}>Nama Pelapor</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={inputName}
-                  onChangeText={setInputName}
-                  placeholder="Nama pelapor..."
-                  placeholderTextColor="#94A3B8"
-                  editable={!loading}
-                />
+            {/* Guest Actions: Ringkas & Langsung */}
+            {isGuest && (
+              <View style={styles.guestActionsBlock}>
+                <Text style={styles.guestHintText}>Masuk untuk mengakses seluruh fitur.</Text>
 
-                <Text style={styles.inputLabel}>Nomor Telepon</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={inputPhone}
-                  onChangeText={setInputPhone}
-                  placeholder="081234567890"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="phone-pad"
-                  editable={!loading}
-                />
-
-                <Text style={styles.inputLabel}>NIK / ID Petugas (Opsional)</Text>
-                <TextInput
-                  style={styles.textInput}
-                  value={inputNIK}
-                  onChangeText={setInputNIK}
-                  placeholder="3507123456780001"
-                  placeholderTextColor="#94A3B8"
-                  keyboardType="numeric"
-                  maxLength={16}
-                  editable={!loading}
-                />
-
-                <View style={styles.editActionsRow}>
+                <View style={styles.guestBtnRow}>
                   <TouchableOpacity
-                    style={styles.cancelActionBtn}
-                    onPress={() => setIsEditingReporter(false)}
-                    disabled={loading}
-                    activeOpacity={0.7}
+                    style={styles.primaryBtn}
+                    onPress={() => handleOpenAuth("login")}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel="Masuk"
                   >
-                    <Text style={styles.cancelActionBtnText}>Batal</Text>
+                    <Text style={styles.primaryBtnText}>Masuk</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={styles.saveActionBtn}
-                    onPress={handleSaveReporter}
-                    disabled={loading}
+                    style={styles.secondaryBtn}
+                    onPress={() => handleOpenAuth("register")}
                     activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Daftar"
                   >
-                    {loading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.saveActionBtnText}>Simpan</Text>
-                    )}
+                    <Text style={styles.secondaryBtnText}>Daftar</Text>
                   </TouchableOpacity>
                 </View>
-              </View>
-            ) : (
-              <View style={styles.identityList}>
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Nama Pelapor</Text>
-                  <Text style={styles.infoValue}>{reporterName}</Text>
-                </View>
 
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Nomor Kontak</Text>
-                  <Text style={styles.infoValue}>{reporterPhone || "Belum diisi"}</Text>
-                </View>
-
-                <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Wilayah Pantau</Text>
-                  <Text style={styles.infoValue}>Malang Raya, Jawa Timur</Text>
-                </View>
-
-                <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-                  <Text style={styles.infoLabel}>NIK Terdaftar</Text>
-                  <Text style={styles.infoValueMuted}>{displayNIK}</Text>
-                </View>
+                <TouchableOpacity
+                  style={styles.officerTextBtn}
+                  onPress={() => handleOpenAuth("admin_login")}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Masuk sebagai Petugas"
+                >
+                  <CivicIcon name="shield" size={16} color={THEME.colors.adminAccent} />
+                  <Text style={styles.officerTextBtnLabel}>Masuk sebagai Petugas</Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
 
-          {/* C. Keamanan & Privasi Ringkas */}
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Keamanan & Privasi</Text>
-            <Text style={styles.sectionDesc}>Perlindungan data dan status sinkronisasi</Text>
+          {/* Akses Khusus Admin BPBD (Ringkas & Konsisten dengan Grouped Menu) */}
+          {isAdmin && (
+            <SettingsSection>
+              <SettingsRow
+                icon="dashboard"
+                iconColor={THEME.colors.adminAccent}
+                iconBg={THEME.colors.adminAccentLight}
+                label="Panel Admin"
+                badgeLabel="BPBD"
+                badgeTone="admin"
+                showChevron
+                isLast
+                onPress={() => router.push("/admin" as any)}
+              />
+            </SettingsSection>
+          )}
 
-            <View style={styles.settingItem}>
-              <View style={styles.settingLeft}>
-                <Text style={styles.settingTitle}>Penyimpanan Berkas</Text>
-                <Text style={styles.settingSubtitle}>Dokumen bukti diisolasi dalam sandbox perangkat</Text>
-              </View>
-              <View style={styles.badgeActive}>
-                <Text style={styles.badgeActiveText}>Aman</Text>
-              </View>
-            </View>
+          {/* B. Identitas Pelapor */}
+          {isGuest ? (
+            <SettingsSection title="Akun">
+              <SettingsRow
+                icon="user"
+                iconColor={THEME.colors.textSecondary}
+                iconBg={THEME.colors.surfaceMuted}
+                label="Identitas Pelapor"
+                badgeLabel="Perlu Masuk"
+                badgeTone="neutral"
+                showChevron
+                isLast
+                onPress={() => handleOpenAuth("login")}
+              />
+            </SettingsSection>
+          ) : (
+            <SettingsSection
+              title="Identitas Pelapor"
+              actionLabel="Ubah"
+              onActionPress={handleOpenEditSheet}
+            >
+              <SettingsRow
+                icon="user"
+                iconColor={isAdmin ? THEME.colors.adminAccent : THEME.colors.primary}
+                iconBg={isAdmin ? THEME.colors.adminAccentLight : THEME.colors.primaryLight}
+                label="Nama lengkap"
+                value={reporterName || authUser.fullName}
+              />
+              <SettingsRow
+                icon="phone"
+                iconColor={THEME.colors.textSecondary}
+                iconBg={THEME.colors.surfaceMuted}
+                label="Nomor kontak"
+                value={reporterPhone || "Belum diisi"}
+                valueMuted={!reporterPhone}
+              />
+              <SettingsRow
+                icon="map-pin"
+                iconColor={THEME.colors.textSecondary}
+                iconBg={THEME.colors.surfaceMuted}
+                label="Wilayah pantau"
+                value="Malang Raya, Jawa Timur"
+              />
+              <SettingsRow
+                icon="id-card"
+                iconColor={THEME.colors.textSecondary}
+                iconBg={THEME.colors.surfaceMuted}
+                label="NIK (opsional)"
+                value={storedNIK ? maskNIK(storedNIK) : "Belum diisi"}
+                valueMuted={!storedNIK}
+                isLast
+              />
+            </SettingsSection>
+          )}
 
-            <View style={[styles.settingItem, { borderBottomWidth: 0 }]}>
-              <View style={styles.settingLeft}>
-                <Text style={styles.settingTitle}>Sinkronisasi Cloud</Text>
-                <Text style={styles.settingSubtitle}>Terkoneksi ke Supabase Database & Realtime</Text>
-              </View>
-              <View style={styles.badgeActive}>
-                <Text style={styles.badgeActiveText}>Aktif</Text>
-              </View>
-            </View>
-          </View>
+          {/* C. Keamanan & Privasi (Grouped Settings Ringkas, Detail di Bottom Sheet) */}
+          <SettingsSection title="Keamanan & Privasi">
+            <SettingsRow
+              icon="lock"
+              iconColor={THEME.colors.success}
+              iconBg={THEME.colors.successBg}
+              label="Penyimpanan & Keamanan"
+              badgeLabel="Aman"
+              badgeTone="success"
+              showChevron
+              onPress={() => setDetailTopic("storage")}
+            />
+            <SettingsRow
+              icon="cloud"
+              iconColor={THEME.colors.primary}
+              iconBg={THEME.colors.primaryLight}
+              label="Sinkronisasi Data"
+              badgeLabel={syncStatusLabel}
+              badgeTone={syncStatusTone}
+              showChevron
+              disabled={isSyncing}
+              onPress={() => {
+                if (isGuest) {
+                  setDetailTopic("sync");
+                } else {
+                  void handleSyncData();
+                }
+              }}
+            />
+            <SettingsRow
+              icon="shield"
+              iconColor={THEME.colors.textSecondary}
+              iconBg={THEME.colors.surfaceMuted}
+              label="Privasi Akun"
+              badgeLabel={storedNIK ? "Tersamarkan" : "Aktif"}
+              badgeTone="neutral"
+              showChevron
+              isLast
+              onPress={() => setDetailTopic("privacy")}
+            />
+          </SettingsSection>
 
-          <Text style={styles.appFooterText}>Civic Pulse v1.0.0 • SDG 11 Tanggap Bencana</Text>
+          {/* D. Tombol Keluar Akun di Bagian Bawah (Hanya untuk User Terautentikasi) */}
+          {!isGuest && (
+            <TouchableOpacity
+              style={[styles.logoutBtn, saving && styles.btnDisabled]}
+              onPress={handleLogout}
+              disabled={saving}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Keluar Akun"
+            >
+              <CivicIcon name="logout" size={18} color={THEME.colors.danger} />
+              <Text style={styles.logoutBtnText}>Keluar Akun</Text>
+            </TouchableOpacity>
+          )}
+
+          <Text style={styles.versionFooter}>Civic Pulse v1.0</Text>
         </ScrollView>
       </View>
 
-      {/* Modal Dialog Masuk / Daftar */}
+      {/* Bottom Sheet: Ubah Identitas Pelapor */}
+      <Modal
+        visible={isEditModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsEditModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={styles.sheetBackdrop}
+        >
+          <View style={styles.sheetCard}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Ubah Identitas</Text>
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setIsEditModalVisible(false)}
+                disabled={saving}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup"
+              >
+                <CivicIcon name="close" size={16} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Nama lengkap</Text>
+              <TextInput
+                style={styles.textInput}
+                value={inputName}
+                onChangeText={setInputName}
+                placeholder="Nama lengkap"
+                placeholderTextColor={THEME.colors.textTertiary}
+                editable={!saving}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>Nomor kontak</Text>
+              <TextInput
+                style={styles.textInput}
+                value={inputPhone}
+                onChangeText={setInputPhone}
+                placeholder="081234567890"
+                placeholderTextColor={THEME.colors.textTertiary}
+                keyboardType="phone-pad"
+                editable={!saving}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>NIK (opsional)</Text>
+              <TextInput
+                style={styles.textInput}
+                value={inputNIK}
+                onChangeText={setInputNIK}
+                placeholder="16 digit NIK"
+                placeholderTextColor={THEME.colors.textTertiary}
+                keyboardType="numeric"
+                maxLength={16}
+                editable={!saving}
+              />
+            </View>
+
+            <View style={styles.sheetActions}>
+              <TouchableOpacity
+                style={styles.sheetCancelBtn}
+                onPress={() => setIsEditModalVisible(false)}
+                disabled={saving}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.sheetCancelText}>Batal</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.sheetSaveBtn, saving && styles.btnDisabled]}
+                onPress={() => void handleSaveReporter()}
+                disabled={saving}
+                activeOpacity={0.85}
+              >
+                {saving ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.sheetSaveText}>Simpan</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Bottom Sheet: Detail Teknis Keamanan, Penyimpanan, & Privasi */}
+      <Modal
+        visible={detailTopic !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDetailTopic(null)}
+      >
+        <TouchableOpacity
+          style={styles.sheetBackdrop}
+          activeOpacity={1}
+          onPress={() => setDetailTopic(null)}
+        >
+          <View style={styles.sheetCard} onStartShouldSetResponder={() => true}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>
+                {detailTopic === "storage"
+                  ? "Penyimpanan & Keamanan"
+                  : detailTopic === "sync"
+                  ? "Sinkronisasi Data"
+                  : "Privasi Akun"}
+              </Text>
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setDetailTopic(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup"
+              >
+                <CivicIcon name="close" size={16} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {detailTopic === "storage" && (
+              <View style={styles.detailBody}>
+                <View style={styles.detailStatusRow}>
+                  <Text style={styles.detailStatusLabel}>Status Penyimpanan</Text>
+                  <StatusBadge label="Terisolasi & Aman" tone="success" />
+                </View>
+                <Text style={styles.detailParagraph}>
+                  Berkas bukti laporan disimpan pada direktori privat perangkat (Scoped Storage /
+                  App Sandbox) yang tidak dapat diakses langsung oleh aplikasi lain. Token sesi dan
+                  data sensitif seperti NIK dilindungi oleh penyimpanan terenkripsi perangkat
+                  (Hardware Keystore).
+                </Text>
+              </View>
+            )}
+
+            {detailTopic === "sync" && (
+              <View style={styles.detailBody}>
+                <View style={styles.detailStatusRow}>
+                  <Text style={styles.detailStatusLabel}>Status Koneksi</Text>
+                  <StatusBadge
+                    label={isConnected ? "Online" : "Offline"}
+                    tone={isConnected ? "success" : "warning"}
+                  />
+                </View>
+                <Text style={styles.detailParagraph}>
+                  Masuk ke akun Anda untuk menyinkronkan profil dan laporan secara otomatis antar
+                  perangkat saat koneksi internet tersedia.
+                </Text>
+                {isGuest && (
+                  <TouchableOpacity
+                    style={styles.primaryBtn}
+                    onPress={() => {
+                      setDetailTopic(null);
+                      handleOpenAuth("login");
+                    }}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={styles.primaryBtnText}>Masuk Sekarang</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
+            {detailTopic === "privacy" && (
+              <View style={styles.detailBody}>
+                <View style={styles.detailStatusRow}>
+                  <Text style={styles.detailStatusLabel}>Perlindungan NIK</Text>
+                  <StatusBadge
+                    label={storedNIK ? "Tersamarkan" : "Tidak Disimpan"}
+                    tone={storedNIK ? "success" : "neutral"}
+                  />
+                </View>
+                <Text style={styles.detailParagraph}>
+                  NIK bersifat opsional, hanya disimpan secara terenkripsi di perangkat Anda, dan
+                  selalu disamarkan pada tampilan layar. Data pribadi tidak dibagikan ke publik.
+                </Text>
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Modal Autentikasi */}
       <AuthModal
         visible={isAuthModalVisible}
         initialMode={authModalMode}
         onClose={() => setIsAuthModalVisible(false)}
-        onSuccess={() => {
-          Alert.alert("Berhasil", "Sesi autentikasi Anda telah aktif.");
-        }}
       />
 
-      {/* Floating Bottom Navigation Bar (4 Tab) */}
+      {/* Bottom Navigation */}
       <FloatingNavBar currentTab="profile" />
     </View>
   );
@@ -476,368 +663,278 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: THEME.colors.background,
   },
   contentWrapper: {
     flex: 1,
+    width: "100%",
   },
   header: {
-    backgroundColor: "#FFFFFF",
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: "#E2E8F0",
+    paddingHorizontal: THEME.spacing.screen,
+    paddingTop: THEME.spacing.lg,
+    paddingBottom: THEME.spacing.md,
   },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: "#0F172A",
-    letterSpacing: -0.3,
-  },
-  headerSubtitle: {
-    fontSize: 13,
-    color: "#64748B",
-    marginTop: 2,
+  pageTitle: {
+    fontSize: THEME.typography.pageTitle.fontSize,
+    fontWeight: THEME.typography.pageTitle.fontWeight,
+    lineHeight: THEME.typography.pageTitle.lineHeight,
+    letterSpacing: THEME.typography.pageTitle.letterSpacing,
+    color: THEME.colors.textPrimary,
   },
   scrollArea: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-    paddingBottom: 90,
+    paddingHorizontal: THEME.spacing.screen,
+    paddingTop: THEME.spacing.xs,
   },
-  accountCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 18,
-    padding: 18,
+  profileSurface: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    padding: THEME.spacing.lg,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 2,
-    marginBottom: 14,
+    borderColor: THEME.colors.border,
+    marginBottom: THEME.spacing.xl,
   },
-  avatarRow: {
+  profileHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
+    gap: THEME.spacing.md,
   },
-  avatarCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: "#2563EB",
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   avatarGuest: {
-    backgroundColor: "#64748B",
+    backgroundColor: THEME.colors.surfaceMuted,
+  },
+  avatarCitizen: {
+    backgroundColor: THEME.colors.primary,
   },
   avatarAdmin: {
-    backgroundColor: "#312E81",
+    backgroundColor: THEME.colors.adminAccent,
   },
-  avatarText: {
-    fontSize: 19,
-    fontWeight: "800",
+  avatarInitials: {
+    fontSize: 16,
+    fontWeight: "600",
     color: "#FFFFFF",
+    letterSpacing: 0.3,
   },
-  accountMeta: {
+  profileIdentity: {
     flex: 1,
   },
-  accountName: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#0F172A",
+  profileName: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: THEME.colors.textPrimary,
   },
-  accountEmail: {
-    fontSize: 12.5,
-    color: "#64748B",
-    marginTop: 1,
-  },
-  accountStatusBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-    marginTop: 6,
-    gap: 5,
-  },
-  statusBadgeGuest: {
-    backgroundColor: "#FEF3C7",
-  },
-  statusBadgeRegistered: {
-    backgroundColor: "#ECFDF5",
-  },
-  statusBadgeAdmin: {
-    backgroundColor: "#EEF2FF",
-  },
-  adminPortalLinkBtn: {
-    marginTop: 10,
-    backgroundColor: "#EEF2FF",
-    borderWidth: 1,
-    borderColor: "#C7D2FE",
-    borderRadius: 12,
-    paddingVertical: 9,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  adminPortalLinkText: {
-    fontSize: 12.5,
-    fontWeight: "700",
-    color: "#312E81",
-  },
-  openAdminPanelBtn: {
-    marginTop: 14,
-    backgroundColor: "#312E81",
-    borderRadius: 12,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  openAdminPanelBtnText: {
+  profileEmail: {
     fontSize: 13,
-    fontWeight: "700",
-    color: "#FFFFFF",
+    color: THEME.colors.textSecondary,
+    marginTop: 2,
   },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  badgeRow: {
+    marginTop: 6,
+    alignItems: "flex-start",
   },
-  statusText: {
-    fontSize: 11,
-    fontWeight: "700",
+  iconEditBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: THEME.colors.background,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  guestCtaBox: {
-    marginTop: 14,
-    paddingTop: 12,
+  guestActionsBlock: {
+    marginTop: THEME.spacing.lg,
+    paddingTop: THEME.spacing.md,
     borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
+    borderTopColor: THEME.colors.divider,
   },
-  guestCtaDesc: {
-    fontSize: 12,
-    color: "#64748B",
-    lineHeight: 16,
-    marginBottom: 10,
+  guestHintText: {
+    fontSize: 13,
+    color: THEME.colors.textSecondary,
+    marginBottom: THEME.spacing.md,
   },
   guestBtnRow: {
     flexDirection: "row",
-    gap: 10,
+    gap: THEME.spacing.md,
   },
-  guestLoginBtn: {
+  primaryBtn: {
     flex: 1,
-    backgroundColor: "#2563EB",
-    borderRadius: 12,
-    paddingVertical: 10,
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: THEME.spacing.lg,
   },
-  guestLoginBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
+  primaryBtnText: {
     color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "600",
   },
-  guestRegisterBtn: {
+  secondaryBtn: {
     flex: 1,
-    backgroundColor: "#EFF6FF",
+    backgroundColor: THEME.colors.primaryLight,
+    borderRadius: THEME.radius.md,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: THEME.spacing.lg,
+  },
+  secondaryBtnText: {
+    color: THEME.colors.primary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  officerTextBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: THEME.spacing.sm,
+    marginTop: THEME.spacing.md,
+    paddingVertical: THEME.spacing.sm,
+    minHeight: 40,
+  },
+  officerTextBtnLabel: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: THEME.colors.adminAccent,
+  },
+  logoutBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: THEME.spacing.sm,
+    backgroundColor: THEME.colors.surface,
     borderWidth: 1,
-    borderColor: "#BFDBFE",
-    borderRadius: 12,
-    paddingVertical: 10,
+    borderColor: "#FECACA",
+    borderRadius: THEME.radius.md,
+    minHeight: 48,
+    marginBottom: THEME.spacing.lg,
+  },
+  logoutBtnText: {
+    fontSize: 14.5,
+    fontWeight: "600",
+    color: THEME.colors.danger,
+  },
+  btnDisabled: {
+    opacity: 0.55,
+  },
+  versionFooter: {
+    textAlign: "center",
+    fontSize: 12,
+    color: THEME.colors.textTertiary,
+    marginBottom: THEME.spacing.sm,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    justifyContent: "flex-end",
+    padding: THEME.spacing.lg,
+  },
+  sheetCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.xl,
+    padding: THEME.spacing.screen,
+    marginBottom: THEME.spacing.sm,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: THEME.spacing.lg,
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: THEME.colors.textPrimary,
+  },
+  sheetCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: THEME.colors.surfaceMuted,
     alignItems: "center",
     justifyContent: "center",
   },
-  guestRegisterBtnText: {
+  fieldGroup: {
+    marginBottom: THEME.spacing.md,
+  },
+  fieldLabel: {
     fontSize: 13,
-    fontWeight: "700",
-    color: "#2563EB",
-  },
-  signOutHeaderBtn: {
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-    alignItems: "center",
-  },
-  signOutHeaderBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#DC2626",
-  },
-  sectionCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-    marginBottom: 14,
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 14.5,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  sectionDesc: {
-    fontSize: 11.5,
-    color: "#94A3B8",
-    marginTop: 1,
-  },
-  editLink: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#2563EB",
-    marginTop: 2,
-  },
-  identityList: {
-    marginTop: 2,
-  },
-  infoRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F5F9",
-  },
-  infoLabel: {
-    fontSize: 12.5,
-    color: "#64748B",
-  },
-  infoValue: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#0F172A",
-  },
-  infoValueMuted: {
-    fontSize: 12,
-    color: "#94A3B8",
     fontWeight: "500",
-  },
-  editForm: {
-    marginTop: 6,
-    gap: 8,
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#475569",
-    marginBottom: -4,
+    color: THEME.colors.textSecondary,
+    marginBottom: 6,
   },
   textInput: {
-    backgroundColor: "#F8FAFC",
+    backgroundColor: THEME.colors.background,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: "#0F172A",
-  },
-  editActionsRow: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 10,
-    marginTop: 4,
-  },
-  cancelActionBtn: {
+    borderColor: THEME.colors.border,
+    borderRadius: THEME.radius.md,
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 8,
-    backgroundColor: "#F1F5F9",
+    paddingVertical: 11,
+    fontSize: 14,
+    color: THEME.colors.textPrimary,
   },
-  cancelActionBtnText: {
-    fontSize: 12.5,
+  sheetActions: {
+    flexDirection: "row",
+    gap: THEME.spacing.md,
+    marginTop: THEME.spacing.sm,
+  },
+  sheetCancelBtn: {
+    flex: 1,
+    backgroundColor: THEME.colors.surfaceMuted,
+    borderRadius: THEME.radius.md,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetCancelText: {
+    fontSize: 14,
     fontWeight: "600",
-    color: "#475569",
+    color: THEME.colors.textSecondary,
   },
-  saveActionBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: 8,
-    backgroundColor: "#2563EB",
+  sheetSaveBtn: {
+    flex: 1.4,
+    backgroundColor: THEME.colors.primary,
+    borderRadius: THEME.radius.md,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  saveActionBtnText: {
-    fontSize: 12.5,
-    fontWeight: "700",
+  sheetSaveText: {
+    fontSize: 14,
+    fontWeight: "600",
     color: "#FFFFFF",
   },
-  settingItem: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: "#F1F5F9",
+  detailBody: {
+    gap: THEME.spacing.md,
   },
-  settingLeft: {
-    flex: 1,
-    marginRight: 10,
-  },
-  settingTitle: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#1E293B",
-  },
-  settingSubtitle: {
-    fontSize: 11.5,
-    color: "#94A3B8",
-    marginTop: 2,
-  },
-  badgeActive: {
-    backgroundColor: "#ECFDF5",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  badgeActiveText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#059669",
-  },
-  appFooterText: {
-    textAlign: "center",
-    fontSize: 11.5,
-    color: "#94A3B8",
-    marginTop: 6,
-    marginBottom: 12,
-  },
-  syncCardRow: {
+  detailStatusRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 12,
-    gap: 8,
+    paddingVertical: THEME.spacing.sm,
+    paddingHorizontal: THEME.spacing.md,
+    backgroundColor: THEME.colors.background,
+    borderRadius: THEME.radius.md,
   },
-  syncSupabaseBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    backgroundColor: "#F0FDF4",
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#BBF7D0",
-    alignItems: "center",
+  detailStatusLabel: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: THEME.colors.textPrimary,
   },
-  syncSupabaseBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#16A34A",
+  detailParagraph: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: THEME.colors.textSecondary,
   },
 });

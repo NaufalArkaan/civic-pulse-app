@@ -86,7 +86,7 @@ export class LocalReportStore implements ILocalReportStore {
   async getCachedReports(): Promise<CachedCivicReport[]> {
     const db = await this.dbManager.getDatabase();
     const rows = await db.getAllAsync<SQLiteReportRow>(
-      "SELECT * FROM cached_reports ORDER BY createdAt DESC"
+      "SELECT * FROM cached_reports WHERE deleted_at IS NULL ORDER BY createdAt DESC"
     );
 
     return rows.map((row) => this.mapRowToReport(row));

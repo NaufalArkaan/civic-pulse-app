@@ -92,11 +92,18 @@ export const AuthModal = memo(function AuthModal({
       } else if (mode === "register") {
         const res = await supabaseAuthService.signUp(email, password, fullName, phone);
         if (res.success) {
-          setSuccessMessage(res.message || "Pendaftaran berhasil! Akun Anda aktif.");
-          setTimeout(() => {
-            handleClose();
-            onSuccess?.();
-          }, 600);
+          const registeredEmail = res.user?.email || email.trim().toLowerCase();
+          // Jangan langsung mengarahkan ke Dashboard setelah registrasi:
+          // pindahkan ke tab Masuk dengan email terisi agar pengguna login eksplisit via Supabase Auth
+          setEmail(registeredEmail);
+          setPassword("");
+          setFullName("");
+          setPhone("");
+          setMode("login");
+          setSuccessMessage(
+            res.message ||
+              "Pendaftaran berhasil! Silakan masuk menggunakan email dan kata sandi Anda."
+          );
         } else {
           setErrorMessage(res.error || "Gagal mendaftar.");
         }
@@ -138,7 +145,7 @@ export const AuthModal = memo(function AuthModal({
                     : mode === "register"
                     ? "Daftar Akun Warga"
                     : mode === "admin_login"
-                    ? "🛡️ Portal Admin BPBD"
+                    ? "Portal Petugas BPBD"
                     : "Lupa Kata Sandi"}
                 </Text>
                 <Text style={styles.modalSubtitle}>
@@ -233,7 +240,7 @@ export const AuthModal = memo(function AuthModal({
                     activeOpacity={0.8}
                   >
                     <Text style={styles.adminQuickFillText}>
-                      ⚡ Isi Kredensial Admin Default
+                      Isi Kredensial Demo Petugas
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -363,7 +370,7 @@ export const AuthModal = memo(function AuthModal({
                   activeOpacity={0.75}
                 >
                   <Text style={styles.adminSwitchBtnText}>
-                    🛡️ Masuk sebagai Admin / Petugas BPBD
+                    Masuk sebagai Petugas BPBD
                   </Text>
                 </TouchableOpacity>
               )}

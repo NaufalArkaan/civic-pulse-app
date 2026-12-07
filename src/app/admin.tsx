@@ -10,6 +10,7 @@ import {
   Alert,
   FlatList,
   ListRenderItem,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -125,6 +126,7 @@ export default function AdminScreen() {
   });
   const [loading, setLoading] = useState<boolean>(false);
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
+  const [selectedDetailReport, setSelectedDetailReport] = useState<Report | null>(null);
 
   // State tab & filter moderasi
   const [activeTab, setActiveTab] = useState<AdminMainTab>("moderation");
@@ -258,6 +260,7 @@ export default function AdminScreen() {
 
         const updated = res.data;
         setAllReports((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setSelectedDetailReport((prev) => (prev && prev.id === updated.id ? updated : prev));
         reportSearchService.applyImmediateReportUpdate(updated);
 
         const label = STATUS_META[nextStatus]?.label || nextStatus;
@@ -308,6 +311,7 @@ export default function AdminScreen() {
 
         const updated = res.data;
         setAllReports((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setSelectedDetailReport((prev) => (prev && prev.id === updated.id ? updated : prev));
         reportSearchService.applyImmediateReportUpdate(updated);
 
         const zonePreview = convertReportToHazardZone(updated);
@@ -324,28 +328,66 @@ export default function AdminScreen() {
     [showToast]
   );
 
-  // Handler: Hapus / Arsip Laporan Palsu (Soft Delete / Moderasi Spam)
+  // Handler: Hapus Laporan Secara Permanen (SQL HARD DELETE + Cleanup Storage Eksklusif)
   const handleDeleteSpamReport = useCallback(
     (report: Report) => {
       Alert.alert(
-        "Hapus / Moderasi Spam?",
-        `Laporan "${report.title}" akan diarsipkan (soft-delete) dan segera dihapus dari Peta, Geofencing, dan Feed warga. Lanjutkan?`,
+        "Hapus Laporan Permanen",
+        "Apakah Anda yakin ingin menghapus laporan ini secara permanen? Data yang telah dihapus tidak dapat dikembalikan.",
         [
           { text: "Batal", style: "cancel" },
           {
-            text: "Hapus Laporan",
+            text: "Hapus Permanen",
             style: "destructive",
             onPress: async () => {
               setBusyReportId(report.id);
               try {
                 const res = await reportRepository.deleteReport(report.id);
                 if (!res.success) {
-                  showToast(res.error || "Gagal menghapus laporan.", "error");
+                  if (res.dbDeleted && res.storageDeleteFailed) {
+                    // Record DB sudah terhapus permanen, tetapi hapus lampiran Storage gagal:
+                    // perbarui daftar dan tampilkan pesan error jujur tanpa mengklaim berhasil penuh.
+                    setAllReports((prev) => prev.filter((item) => item.id !== report.id));
+                    setSelectedDetailReport((prev) => (prev?.id === report.id ? null : prev));
+                    reportSearchService.applyImmediateReportDelete(report.id);
+                    reportSearchService.refresh();
+                    showToast(
+                      res.error ||
+                        "Record laporan terhapus dari database, namun file lampiran di Storage gagal dihapus.",
+                      "error"
+                    );
+                    return;
+                  }
+
+                  if (res.alreadyDeleted) {
+                    setAllReports((prev) => prev.filter((item) => item.id !== report.id));
+                    setSelectedDetailReport((prev) => (prev?.id === report.id ? null : prev));
+                    reportSearchService.applyImmediateReportDelete(report.id);
+                    showToast(
+                      res.error || "Laporan sudah tidak ada atau telah dihapus sebelumnya.",
+                      "info"
+                    );
+                    return;
+                  }
+
+                  // Penghapusan ditolak / gagal: pertahankan item di tampilan dan tampilkan error ringkas
+                  showToast(
+                    res.error || "Gagal menghapus laporan secara permanen di database.",
+                    "error"
+                  );
                   return;
                 }
+
                 setAllReports((prev) => prev.filter((item) => item.id !== report.id));
+                setSelectedDetailReport((prev) => (prev?.id === report.id ? null : prev));
                 reportSearchService.applyImmediateReportDelete(report.id);
-                showToast("Laporan palsu/spam berhasil diarsipkan dan dihapus dari peta.", "success");
+                reportSearchService.refresh();
+                showToast(
+                  res.storageDeleted
+                    ? "Laporan dan lampiran foto berhasil dihapus secara permanen."
+                    : "Laporan berhasil dihapus secara permanen dari database.",
+                  "success"
+                );
               } finally {
                 setBusyReportId(null);
               }
@@ -413,7 +455,7 @@ export default function AdminScreen() {
 
             {dynamicZone ? (
               <View style={styles.radiusPill}>
-                <Text style={styles.radiusPillText}>🛡️ {dynamicZone.radiusMeters}m</Text>
+                <Text style={styles.radiusPillText}>Radius {dynamicZone.radiusMeters}m</Text>
               </View>
             ) : (
               <View style={styles.radiusPillMuted}>
@@ -422,12 +464,17 @@ export default function AdminScreen() {
             )}
           </View>
 
-          {/* Konten Utama: Thumbnail + Judul/Deskripsi */}
-          <View style={styles.cardBodyRow}>
+          {/* Konten Utama (Dapat ditekan untuk membuka Detail Laporan) */}
+          <TouchableOpacity
+            style={styles.cardBodyRow}
+            onPress={() => setSelectedDetailReport(item)}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={`Lihat detail laporan ${item.title}`}
+          >
             <View style={styles.thumbBox}>
               {isDoc ? (
                 <View style={styles.docThumbPlaceholder}>
-                  <Text style={styles.docThumbIcon}>📄</Text>
                   <Text style={styles.docThumbLabel}>PDF</Text>
                 </View>
               ) : (
@@ -450,11 +497,11 @@ export default function AdminScreen() {
                 {item.description}
               </Text>
               <Text style={styles.cardMetaText} numberOfLines={1}>
-                🕒 {formattedTime} • 📍 {item.coordinate.latitude.toFixed(4)},{" "}
+                {formattedTime} • {item.coordinate.latitude.toFixed(4)},{" "}
                 {item.coordinate.longitude.toFixed(4)}
               </Text>
             </View>
-          </View>
+          </TouchableOpacity>
 
           {/* Fitur 5: Severity Override (Hanya untuk laporan aktif) */}
           {!isFinal && (
@@ -494,7 +541,7 @@ export default function AdminScreen() {
             </View>
           )}
 
-          {/* Fitur 3 & 4: Tombol Aksi Verifikasi Cepat, Peta & Moderasi Spam */}
+          {/* Fitur 3 & 4: Tombol Aksi Verifikasi Cepat, Peta & Hapus Permanen */}
           <View style={styles.actionFooterRow}>
             <View style={styles.primaryActionsGroup}>
               {item.status === "submitted" && (
@@ -505,7 +552,7 @@ export default function AdminScreen() {
                     disabled={isBusy}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.btnVerifyText}>✓ Verifikasi</Text>
+                    <Text style={styles.btnVerifyText}>Verifikasi</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -514,7 +561,7 @@ export default function AdminScreen() {
                     disabled={isBusy}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.btnRejectText}>✕ Tolak</Text>
+                    <Text style={styles.btnRejectText}>Tolak</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -527,7 +574,7 @@ export default function AdminScreen() {
                     disabled={isBusy}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.btnProgressText}>⚙️ Proses</Text>
+                    <Text style={styles.btnProgressText}>Proses</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -536,7 +583,7 @@ export default function AdminScreen() {
                     disabled={isBusy}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.btnRejectText}>✕ Tolak</Text>
+                    <Text style={styles.btnRejectText}>Tolak</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -548,7 +595,7 @@ export default function AdminScreen() {
                   disabled={isBusy}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.btnResolveText}>✨ Tandai Selesai</Text>
+                  <Text style={styles.btnResolveText}>Tandai Selesai</Text>
                 </TouchableOpacity>
               )}
 
@@ -561,7 +608,7 @@ export default function AdminScreen() {
 
             <View style={styles.utilityActionsGroup}>
               <TouchableOpacity
-                style={styles.iconActionBtn}
+                style={styles.mapActionBtn}
                 onPress={() =>
                   handleFocusOnMap(
                     item.coordinate.latitude,
@@ -569,11 +616,12 @@ export default function AdminScreen() {
                     dynamicZone?.id
                   )
                 }
+                disabled={isBusy}
                 activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel="Lihat titik laporan di peta"
               >
-                <Text style={styles.iconActionText}>🗺️</Text>
+                <Text style={styles.mapActionText}>Peta</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -582,9 +630,13 @@ export default function AdminScreen() {
                 disabled={isBusy}
                 activeOpacity={0.75}
                 accessibilityRole="button"
-                accessibilityLabel="Hapus laporan palsu atau spam"
+                accessibilityLabel="Hapus laporan secara permanen"
               >
-                <Text style={styles.deleteSpamText}>🗑️ Hapus</Text>
+                {isBusy ? (
+                  <ActivityIndicator size="small" color="#DC2626" />
+                ) : (
+                  <Text style={styles.deleteSpamText}>Hapus</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -754,11 +806,11 @@ export default function AdminScreen() {
               <View style={styles.adminBadgeRow}>
                 <Text style={styles.headerTitle}>Panel Admin</Text>
                 <View style={styles.rolePill}>
-                  <Text style={styles.rolePillText}>🛡️ BPBD</Text>
+                  <Text style={styles.rolePillText}>ADMIN</Text>
                 </View>
               </View>
-              <Text style={styles.headerSubtitle}>
-                {authUser.fullName} • Pusat Kendali Mitigasi SDG 11
+              <Text style={styles.headerSubtitle} numberOfLines={1}>
+                {authUser.fullName} • Pusat Kendali Mitigasi
               </Text>
             </View>
 
@@ -773,12 +825,12 @@ export default function AdminScreen() {
               {loading ? (
                 <ActivityIndicator size="small" color="#2563EB" />
               ) : (
-                <Text style={styles.refreshBtnText}>↻ Segarkan</Text>
+                <Text style={styles.refreshBtnText}>Segarkan</Text>
               )}
             </TouchableOpacity>
           </View>
 
-          {/* Fitur 2: Dashboard Statistik Ringkas (KPI Bencana Real-Time) */}
+          {/* Fitur 2: Dashboard Statistik Ringkas (KPI Bencana Real-Time 2x2 Responsif) */}
           <View style={styles.kpiGrid}>
             <TouchableOpacity
               style={[
@@ -794,10 +846,15 @@ export default function AdminScreen() {
               }}
               activeOpacity={0.8}
             >
-              <Text style={[styles.kpiValue, { color: "#B45309" }]}>
-                {kpi.pendingVerification}
-              </Text>
-              <Text style={styles.kpiLabel}>Perlu Verifikasi</Text>
+              <View style={[styles.kpiDot, { backgroundColor: "#D97706" }]} />
+              <View style={styles.kpiTextCol}>
+                <Text style={[styles.kpiValue, { color: "#B45309" }]}>
+                  {kpi.pendingVerification}
+                </Text>
+                <Text style={styles.kpiLabel} numberOfLines={1}>
+                  Perlu Verifikasi
+                </Text>
+              </View>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -814,10 +871,15 @@ export default function AdminScreen() {
               }}
               activeOpacity={0.8}
             >
-              <Text style={[styles.kpiValue, { color: "#1D4ED8" }]}>
-                {kpi.activeHandling}
-              </Text>
-              <Text style={styles.kpiLabel}>Ditangani</Text>
+              <View style={[styles.kpiDot, { backgroundColor: "#2563EB" }]} />
+              <View style={styles.kpiTextCol}>
+                <Text style={[styles.kpiValue, { color: "#1D4ED8" }]}>
+                  {kpi.activeHandling}
+                </Text>
+                <Text style={styles.kpiLabel} numberOfLines={1}>
+                  Ditangani
+                </Text>
+              </View>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -834,10 +896,15 @@ export default function AdminScreen() {
               }}
               activeOpacity={0.8}
             >
-              <Text style={[styles.kpiValue, { color: "#DC2626" }]}>
-                {kpi.criticalActive}
-              </Text>
-              <Text style={styles.kpiLabel}>Urgensi Kritis</Text>
+              <View style={[styles.kpiDot, { backgroundColor: "#DC2626" }]} />
+              <View style={styles.kpiTextCol}>
+                <Text style={[styles.kpiValue, { color: "#DC2626" }]}>
+                  {kpi.criticalActive}
+                </Text>
+                <Text style={styles.kpiLabel} numberOfLines={1}>
+                  Urgensi Kritis
+                </Text>
+              </View>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -854,8 +921,13 @@ export default function AdminScreen() {
               }}
               activeOpacity={0.8}
             >
-              <Text style={[styles.kpiValue, { color: "#047857" }]}>{kpi.resolved}</Text>
-              <Text style={styles.kpiLabel}>Selesai</Text>
+              <View style={[styles.kpiDot, { backgroundColor: "#059669" }]} />
+              <View style={styles.kpiTextCol}>
+                <Text style={[styles.kpiValue, { color: "#047857" }]}>{kpi.resolved}</Text>
+                <Text style={styles.kpiLabel} numberOfLines={1}>
+                  Selesai
+                </Text>
+              </View>
             </TouchableOpacity>
           </View>
 
@@ -874,8 +946,9 @@ export default function AdminScreen() {
                   styles.mainTabText,
                   activeTab === "moderation" && styles.mainTabTextActive,
                 ]}
+                numberOfLines={1}
               >
-                📋 Moderasi Laporan ({kpi.total})
+                Moderasi Laporan ({kpi.total})
               </Text>
             </TouchableOpacity>
 
@@ -892,8 +965,9 @@ export default function AdminScreen() {
                   styles.mainTabText,
                   activeTab === "zones" && styles.mainTabTextActive,
                 ]}
+                numberOfLines={1}
               >
-                🛡️ Zona Bahaya ({activeZonesCount}/{allHazardZones.length})
+                Zona Bahaya ({activeZonesCount}/{allHazardZones.length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -1053,6 +1127,143 @@ export default function AdminScreen() {
         )}
       </View>
 
+      {/* Modal Detail Laporan Admin */}
+      <Modal
+        visible={Boolean(selectedDetailReport)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedDetailReport(null)}
+      >
+        {selectedDetailReport && (() => {
+          const detailStatus =
+            STATUS_META[selectedDetailReport.status] || STATUS_META.submitted;
+          const detailBusy = busyReportId === selectedDetailReport.id;
+          const detailPhoto = getReportPhotoUri(selectedDetailReport);
+          const detailIsDoc = isReportDocumentMedia(selectedDetailReport);
+          const detailFinal =
+            selectedDetailReport.status === "resolved" ||
+            selectedDetailReport.status === "rejected";
+          const detailZone = !detailFinal
+            ? convertReportToHazardZone(selectedDetailReport)
+            : null;
+          const detailTime = new Date(selectedDetailReport.createdAt).toLocaleString("id-ID", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+
+          return (
+            <View style={styles.detailBackdrop}>
+              <View style={styles.detailCard}>
+                <View style={styles.detailHeader}>
+                  <Text style={styles.detailHeaderTitle}>Detail Laporan</Text>
+                  <TouchableOpacity
+                    style={styles.detailCloseBtn}
+                    onPress={() => setSelectedDetailReport(null)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Tutup detail laporan"
+                  >
+                    <Text style={styles.detailCloseText}>✕</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  style={styles.detailScroll}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {!detailIsDoc && detailPhoto && (
+                    <CivicImage
+                      uri={detailPhoto}
+                      category={selectedDetailReport.category}
+                      style={styles.detailHeroImg}
+                      contentFit="cover"
+                      label={selectedDetailReport.title}
+                    />
+                  )}
+
+                  <View style={styles.detailBadgeRow}>
+                    <View style={styles.catBadge}>
+                      <Text style={styles.catBadgeText}>
+                        {CATEGORY_LABELS[selectedDetailReport.category] ||
+                          selectedDetailReport.category}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        {
+                          backgroundColor: detailStatus.bg,
+                          borderColor: detailStatus.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.statusBadgeText, { color: detailStatus.color }]}
+                      >
+                        {detailStatus.label}
+                      </Text>
+                    </View>
+                    {detailZone && (
+                      <View style={styles.radiusPill}>
+                        <Text style={styles.radiusPillText}>
+                          Radius {detailZone.radiusMeters}m
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <Text style={styles.detailTitle}>{selectedDetailReport.title}</Text>
+                  <Text style={styles.detailDesc}>{selectedDetailReport.description}</Text>
+
+                  <View style={styles.detailMetaBox}>
+                    <Text style={styles.detailMetaLine}>Waktu: {detailTime}</Text>
+                    <Text style={styles.detailMetaLine}>
+                      Koordinat: {selectedDetailReport.coordinate.latitude.toFixed(5)},{" "}
+                      {selectedDetailReport.coordinate.longitude.toFixed(5)}
+                    </Text>
+                    <Text style={styles.detailMetaLine}>
+                      ID Laporan: {selectedDetailReport.id}
+                    </Text>
+                  </View>
+                </ScrollView>
+
+                <View style={styles.detailFooter}>
+                  <TouchableOpacity
+                    style={styles.mapActionBtn}
+                    onPress={() => {
+                      const target = selectedDetailReport;
+                      setSelectedDetailReport(null);
+                      handleFocusOnMap(
+                        target.coordinate.latitude,
+                        target.coordinate.longitude,
+                        detailZone?.id
+                      );
+                    }}
+                    disabled={detailBusy}
+                  >
+                    <Text style={styles.mapActionText}>Lihat di Peta</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.deleteSpamBtn, detailBusy && styles.btnDisabled]}
+                    onPress={() => handleDeleteSpamReport(selectedDetailReport)}
+                    disabled={detailBusy}
+                  >
+                    {detailBusy ? (
+                      <ActivityIndicator size="small" color="#DC2626" />
+                    ) : (
+                      <Text style={styles.deleteSpamText}>Hapus Permanen</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          );
+        })()}
+      </Modal>
+
       {/* Navigasi Bawah Floating Pill */}
       <FloatingNavBar currentTab="admin" />
     </View>
@@ -1131,30 +1342,43 @@ const styles = StyleSheet.create({
   },
   kpiGrid: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
     marginBottom: 12,
   },
   kpiCard: {
-    flex: 1,
+    width: "48.5%",
+    flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
     borderRadius: 12,
     borderWidth: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 6,
-    alignItems: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
   },
   kpiCardSelected: {
     borderWidth: 2,
   },
+  kpiDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  kpiTextCol: {
+    flex: 1,
+  },
   kpiValue: {
     fontSize: 18,
     fontWeight: "800",
+    lineHeight: 21,
   },
   kpiLabel: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 11,
+    fontWeight: "600",
     color: "#475569",
-    marginTop: 2,
-    textAlign: "center",
+    marginTop: 1,
   },
   mainTabRow: {
     flexDirection: "row",
@@ -1466,31 +1690,134 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#64748B",
   },
-  iconActionBtn: {
+  mapActionBtn: {
     backgroundColor: "#EFF6FF",
     borderWidth: 1,
     borderColor: "#BFDBFE",
-    width: 34,
-    height: 34,
-    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    minHeight: 36,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
   },
-  iconActionText: {
-    fontSize: 15,
+  mapActionText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#1D4ED8",
   },
   deleteSpamBtn: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#FCA5A5",
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    minHeight: 36,
+    minWidth: 64,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
   deleteSpamText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "700",
     color: "#DC2626",
+  },
+  detailBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 18,
+  },
+  detailCard: {
+    width: "100%",
+    maxWidth: 460,
+    maxHeight: "85%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  detailHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E2E8F0",
+  },
+  detailHeaderTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: "#0F172A",
+  },
+  detailCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  detailCloseText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#475569",
+  },
+  detailScroll: {
+    padding: 16,
+  },
+  detailHeroImg: {
+    width: "100%",
+    height: 190,
+    borderRadius: 12,
+    marginBottom: 12,
+    backgroundColor: "#F1F5F9",
+  },
+  detailBadgeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 10,
+  },
+  detailTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+    color: "#0F172A",
+    marginBottom: 6,
+  },
+  detailDesc: {
+    fontSize: 13.5,
+    color: "#334155",
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  detailMetaBox: {
+    backgroundColor: "#F8FAFC",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    gap: 4,
+    marginBottom: 8,
+  },
+  detailMetaLine: {
+    fontSize: 12,
+    color: "#475569",
+    fontWeight: "500",
+  },
+  detailFooter: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
   },
   btnDisabled: {
     opacity: 0.5,

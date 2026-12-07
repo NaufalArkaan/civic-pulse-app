@@ -1,36 +1,52 @@
 /**
- * Civic Pulse - Pertemuan 12
- * Design Tokens & Visual Theme (SDG 11)
- * Role: Anggota 1 (Lead System Architect) & Anggota 2 (Lead Frontend)
+ * Civic Pulse - Centralized Design System Tokens
+ * Modern Minimalist Civic Tech (Material Design 3 inspired)
  */
 
 export const THEME = {
   colors: {
-    primary: "#208AEF",
-    primaryDark: "#0369A1",
-    primaryLight: "#E0F2FE",
-    
+    // Brand & Semantic Palette
+    primary: "#2563EB",
+    primaryDark: "#1D4ED8",
+    primaryLight: "#EFF6FF",
+
+    adminAccent: "#4338CA",
+    adminAccentLight: "#EEF2FF",
+
+    // Surfaces & Neutrals
+    background: "#F8FAFC",
+    surface: "#FFFFFF",
+    surfaceMuted: "#F1F5F9",
+    border: "#E2E8F0",
+    divider: "#F1F5F9",
+
+    // Typography Colors
+    textPrimary: "#0F172A",
+    textSecondary: "#64748B",
+    textTertiary: "#94A3B8",
+    textMuted: "#94A3B8",
+
+    // Status Colors
+    success: "#059669",
+    successBg: "#ECFDF5",
+    warning: "#D97706",
+    warningBg: "#FFFBEB",
+    danger: "#DC2626",
+    dangerBg: "#FEF2F2",
+    info: "#2563EB",
+    infoBg: "#EFF6FF",
+
+    // Backward-compatible aliases (dipertahankan untuk komponen & unit test yang ada)
     backgroundDark: "#0F172A",
     surfaceDark: "#1E293B",
     surfaceBorderDark: "#334155",
-    
     backgroundLight: "#F8FAFC",
     surfaceLight: "#FFFFFF",
     surfaceBorderLight: "#E2E8F0",
-    
     textDark: "#0F172A",
     textMutedDark: "#64748B",
     textLight: "#F8FAFC",
     textMutedLight: "#94A3B8",
-    
-    danger: "#DC2626",
-    dangerBg: "#FEF2F2",
-    warning: "#D97706",
-    warningBg: "#FFFBEB",
-    success: "#059669",
-    successBg: "#F0FDF4",
-    info: "#2563EB",
-    infoBg: "#EFF6FF",
 
     // Skeleton shimmer base & highlight
     skeletonBase: "#E2E8F0",
@@ -41,17 +57,29 @@ export const THEME = {
     sm: 8,
     md: 12,
     lg: 16,
-    xl: 20,
-    xxl: 24,
+    screen: 20,
+    xl: 24,
+    xxl: 32,
   },
   radius: {
-    sm: 6,
-    md: 10,
-    lg: 14,
-    xl: 18,
+    sm: 8,
+    md: 12,
+    lg: 16,
+    xl: 20,
     full: 9999,
   },
   typography: {
+    pageTitle: {
+      fontSize: 26,
+      fontWeight: "700" as const,
+      lineHeight: 32,
+      letterSpacing: -0.4,
+    },
+    sectionTitle: {
+      fontSize: 16,
+      fontWeight: "600" as const,
+      lineHeight: 22,
+    },
     title: {
       fontSize: 20,
       fontWeight: "700" as const,
@@ -67,6 +95,11 @@ export const THEME = {
       fontWeight: "400" as const,
       lineHeight: 20,
     },
+    supporting: {
+      fontSize: 12.5,
+      fontWeight: "400" as const,
+      lineHeight: 18,
+    },
     caption: {
       fontSize: 12,
       fontWeight: "400" as const,
@@ -74,7 +107,7 @@ export const THEME = {
     },
     badge: {
       fontSize: 11,
-      fontWeight: "700" as const,
+      fontWeight: "600" as const,
       lineHeight: 14,
     },
   },

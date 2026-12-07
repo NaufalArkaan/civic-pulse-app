@@ -12,7 +12,7 @@
  */
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { StyleSheet, View, Text, TouchableOpacity, Alert, Linking } from "react-native";
+import { StyleSheet, View, Text, TouchableOpacity, Alert, Linking, Modal, Pressable } from "react-native";
 import MapView from "react-native-maps";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,7 +38,8 @@ import { ReportCreateModal } from "../components/reports";
 import { reportSearchService } from "../services/reports/reportSearchService";
 import { reportRepository } from "../services/reports/reportRepository";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
-import { FloatingNavBar } from "../components/common";
+import { FloatingNavBar, CivicIcon, SegmentedTabs } from "../components/common";
+import { THEME } from "../constants/theme";
 import { useGeofencing } from "../hooks/useGeofencing";
 import { DisasterHazardZone } from "../types/geofence";
 import { MALANG_DISASTER_ZONES } from "../constants/disasterZones";
@@ -73,15 +74,23 @@ export default function MapScreen() {
     });
   }, []);
 
-  // Sumber data terpadu untuk marker peta
+  // Laporan yang sedang dipilih pada peta
+  const [selectedReport, setSelectedReport] = useState<CivicReport | null>(null);
+
+  // Sumber data terpadu untuk marker peta (hanya laporan aktif yang tidak dihapus)
   const [mapReports, setMapReports] = useState<CivicReport[]>(() => {
     const cached = reportSearchService.getSnapshot().reports;
-    return cached && cached.length > 0 ? cached : [];
+    return cached && cached.length > 0 ? cached.filter((r) => !r.deletedAt) : [];
   });
 
   useEffect(() => {
     const sub = reportSearchService.searchResults$.subscribe((state) => {
-      setMapReports(state.reports || []);
+      const activeReports = (state.reports || []).filter((r) => !r.deletedAt);
+      setMapReports(activeReports);
+      // Tutup kartu detail peta otomatis apabila laporan yang dipilih baru saja dihapus Admin
+      setSelectedReport((prev) =>
+        prev && !activeReports.some((r) => r.id === prev.id) ? null : prev
+      );
     });
 
     if (reportSearchService.getSnapshot().reports.length === 0) {
@@ -94,11 +103,10 @@ export default function MapScreen() {
   // Mode interval adaptif (high: 5m, balanced: 20m, low: 50m)
   const [trackingMode, setTrackingMode] = useState<TrackingMode>(DEFAULT_TRACKING_MODE);
 
-  // Laporan yang sedang dipilih pada peta
-  const [selectedReport, setSelectedReport] = useState<CivicReport | null>(null);
-
-  // State untuk Modal Buat Laporan Langsung dari Peta
+  // State untuk Modal Buat Laporan Langsung dari Peta & Pengaturan Peta
   const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(false);
+  const [createDefaultCoord, setCreateDefaultCoord] = useState<{ latitude: number; longitude: number } | undefined>(undefined);
+  const [isMapSettingsVisible, setIsMapSettingsVisible] = useState<boolean>(false);
 
   // State untuk Modal Detail Zona Rawan Bencana (Geofencing)
   const [selectedHazardZone, setSelectedHazardZone] = useState<DisasterHazardZone | null>(null);
@@ -272,48 +280,41 @@ export default function MapScreen() {
   }, [selectedHazardZone, mapReports]);
 
   const handleOpenSettings = useCallback(() => {
-    Alert.alert(
-      "Pengaturan Peta & Sensor",
-      `Mode pembaruan interval GPS saat ini: ${
-        trackingMode === "high"
-          ? "5m (Akurasi Tinggi)"
-          : trackingMode === "balanced"
-          ? "20m (Seimbang)"
-          : "50m (Hemat Daya)"
-      }.\n\nAnda dapat menyesuaikan izin lokasi atau preferensi GPS melalui pengaturan perangkat.`,
-      [
-        { text: "Tutup", style: "cancel" },
-        {
-          text: "Buka Pengaturan",
-          onPress: () => {
-            Linking.openSettings().catch(() => {});
-          },
-        },
-      ]
-    );
-  }, [trackingMode]);
+    setIsMapSettingsVisible(true);
+  }, []);
 
-  const topInsetPadding = Math.max(insets.top, 12);
+  const topInsetPadding = Math.max(insets.top, 10);
 
   // Guard untuk membatasi warga yang belum terverifikasi (Mode Tamu / Read-Only)
-  const handleOpenCreateReport = useCallback(() => {
-    const user = supabaseAuthService.getCurrentUser();
-    if (user.isGuest) {
-      Alert.alert(
-        "Akses Pelaporan Terbatas (Read-Only)",
-        "Warga yang belum terverifikasi hanya dapat memantau dan membaca laporan di peta (Read-Only).\n\nSilakan masuk atau buat akun terverifikasi di menu Profil untuk dapat melaporkan bencana dan kerusakan fasilitas publik.",
-        [
-          { text: "Batal", style: "cancel" },
-          {
-            text: "Buka Profil / Masuk",
-            onPress: () => router.push("/profile"),
-          },
-        ]
-      );
-      return;
-    }
-    setIsCreateModalVisible(true);
-  }, [router]);
+  const handleOpenCreateReport = useCallback(
+    (overrideCoord?: { latitude: number; longitude: number }) => {
+      const user = supabaseAuthService.getCurrentUser();
+      if (user.isGuest) {
+        Alert.alert(
+          "Akses Pelaporan Terbatas",
+          "Masuk atau daftar akun terverifikasi di menu Profil untuk mengirim laporan.",
+          [
+            { text: "Batal", style: "cancel" },
+            {
+              text: "Buka Profil",
+              onPress: () => router.push("/profile"),
+            },
+          ]
+        );
+        return;
+      }
+      setCreateDefaultCoord(overrideCoord);
+      setIsCreateModalVisible(true);
+    },
+    [router]
+  );
+
+  const handleReportSimilar = useCallback(
+    (report: CivicReport) => {
+      handleOpenCreateReport(report.coordinate);
+    },
+    [handleOpenCreateReport]
+  );
 
   return (
     <View style={styles.container}>
@@ -377,7 +378,7 @@ export default function MapScreen() {
         />
       </View>
 
-      {/* 3. Floating Selected Report Card (Tampil di atas FloatingNavBar saat marker dipilih) */}
+      {/* 3. Bottom Sheet Rincian Insiden (Tampil di atas FloatingNavBar saat marker dipilih) */}
       {selectedReport && (
         <SelectedReportCard
           report={selectedReport}
@@ -385,33 +386,135 @@ export default function MapScreen() {
           distanceFormatted={formattedDistance}
           onClose={handleMapPress}
           onFocusReport={handleFocusReport}
+          onReportSimilar={handleReportSimilar}
           hazardZone={selectedReportHazardZone}
           onViewHazardZone={(zone) => setSelectedHazardZone(zone)}
           insets={insets}
         />
       )}
 
-      {/* 4. Floating Action Button (FAB): Buat Laporan di Peta */}
+      {/* 4. Compact Floating Pill CTA: Buat Laporan */}
       {!selectedReport && (
         <TouchableOpacity
-          style={[styles.mapFabButton, { bottom: Math.max(insets.bottom, 12) + 72 }]}
-          onPress={handleOpenCreateReport}
+          style={[styles.mapFabButton, { bottom: Math.max(insets.bottom, 10) + 76 }]}
+          onPress={() => handleOpenCreateReport()}
           activeOpacity={0.85}
           accessibilityRole="button"
           accessibilityLabel="Buat Laporan Baru"
         >
-          <Text style={styles.mapFabIcon}>+</Text>
-          <Text style={styles.mapFabText}>Buat Laporan</Text>
+          <CivicIcon name="plus" size={15} color="#FFFFFF" strokeWidth={2.2} />
+          <Text style={styles.mapFabText}>Lapor</Text>
         </TouchableOpacity>
       )}
 
       {/* 5. Modal Form Buat Laporan */}
       <ReportCreateModal
         visible={isCreateModalVisible}
-        onClose={() => setIsCreateModalVisible(false)}
+        onClose={() => {
+          setIsCreateModalVisible(false);
+          setCreateDefaultCoord(undefined);
+        }}
         onSubmit={handleCreateReport}
-        defaultCoordinate={userLocation || undefined}
+        defaultCoordinate={createDefaultCoord || userLocation || undefined}
       />
+
+      {/* 5b. Bottom Sheet Pengaturan Peta & Sensor */}
+      <Modal
+        visible={isMapSettingsVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsMapSettingsVisible(false)}
+      >
+        <Pressable
+          style={styles.settingsBackdrop}
+          onPress={() => setIsMapSettingsVisible(false)}
+        >
+          <Pressable
+            style={[
+              styles.settingsSheet,
+              { paddingBottom: Math.max(insets.bottom, 16) + 8 },
+            ]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={styles.settingsHeader}>
+              <Text style={styles.settingsTitle}>Pengaturan Peta</Text>
+              <TouchableOpacity
+                style={styles.settingsCloseBtn}
+                onPress={() => setIsMapSettingsVisible(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup pengaturan peta"
+              >
+                <CivicIcon name="close" size={14} color={THEME.colors.textSecondary} strokeWidth={2} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.settingsBlock}>
+              <Text style={styles.settingsLabel}>Interval Pelacakan GPS</Text>
+              <SegmentedTabs
+                options={[
+                  { id: "high", label: "5m • Akurat" },
+                  { id: "balanced", label: "20m • Seimbang" },
+                  { id: "low", label: "50m • Hemat" },
+                ]}
+                activeId={trackingMode}
+                onChange={(val) => setTrackingMode(val as TrackingMode)}
+              />
+            </View>
+
+            <TouchableOpacity
+              style={styles.settingsRow}
+              onPress={() => {
+                if (!geofenceConfig.isGlobalLayerVisible) {
+                  geofenceConfigService.setGlobalLayerVisible(true);
+                } else {
+                  toggleGeofenceLayer();
+                }
+              }}
+              activeOpacity={0.75}
+            >
+              <View style={styles.settingsRowLeft}>
+                <CivicIcon name="layers" size={17} color={THEME.colors.primary} strokeWidth={1.8} />
+                <Text style={styles.settingsRowTitle}>Lapisan Zona Rawan</Text>
+              </View>
+              <View
+                style={[
+                  styles.settingsPillBadge,
+                  isGeofenceLayerVisible &&
+                    geofenceConfig.isGlobalLayerVisible &&
+                    styles.settingsPillBadgeActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.settingsPillBadgeText,
+                    isGeofenceLayerVisible &&
+                      geofenceConfig.isGlobalLayerVisible &&
+                      styles.settingsPillBadgeTextActive,
+                  ]}
+                >
+                  {isGeofenceLayerVisible && geofenceConfig.isGlobalLayerVisible ? "Aktif" : "Nonaktif"}
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.settingsRow}
+              onPress={() => {
+                setIsMapSettingsVisible(false);
+                Linking.openSettings().catch(() => {});
+              }}
+              activeOpacity={0.75}
+            >
+              <View style={styles.settingsRowLeft}>
+                <CivicIcon name="locate" size={17} color={THEME.colors.textSecondary} strokeWidth={1.8} />
+                <Text style={styles.settingsRowTitle}>Izin Lokasi Perangkat</Text>
+              </View>
+              <CivicIcon name="chevron-right" size={15} color={THEME.colors.textMuted} strokeWidth={1.8} />
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* 6. Modal Detail Zona Bahaya Geofencing (SDG 11) */}
       <GeofenceZoneModal
@@ -450,30 +553,109 @@ const styles = StyleSheet.create({
   },
   mapFabButton: {
     position: "absolute",
-    right: 18,
+    right: 16,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#2563EB",
-    borderRadius: 24,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    backgroundColor: THEME.colors.primary,
+    borderRadius: 21,
+    height: 42,
+    paddingHorizontal: 15,
     gap: 6,
-    shadowColor: "#2563EB",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
     shadowRadius: 8,
-    elevation: 6,
+    elevation: 4,
     zIndex: 998,
-  },
-  mapFabIcon: {
-    color: "#FFFFFF",
-    fontSize: 18,
-    fontWeight: "800",
-    marginTop: -1,
   },
   mapFabText: {
     color: "#FFFFFF",
     fontSize: 13,
     fontWeight: "700",
+    letterSpacing: -0.1,
+  },
+  settingsBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.4)",
+    justifyContent: "flex-end",
+  },
+  settingsSheet: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    gap: 14,
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#CBD5E1",
+    alignSelf: "center",
+  },
+  settingsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  settingsTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: THEME.colors.textPrimary,
+  },
+  settingsCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  settingsBlock: {
+    gap: 8,
+  },
+  settingsLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: THEME.colors.textSecondary,
+  },
+  settingsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  settingsRowLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  settingsRowTitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: THEME.colors.textPrimary,
+  },
+  settingsPillBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: "#E2E8F0",
+  },
+  settingsPillBadgeActive: {
+    backgroundColor: THEME.colors.primaryLight,
+  },
+  settingsPillBadgeText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: THEME.colors.textSecondary,
+  },
+  settingsPillBadgeTextActive: {
+    color: THEME.colors.primary,
   },
 });

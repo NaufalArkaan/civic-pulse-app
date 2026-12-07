@@ -1,52 +1,22 @@
 /**
  * Civic Pulse - Modul LBS
- * Component: MapControls
- * Role: Anggota 2 (Lead Frontend & Performance Specialist)
+ * Component: MapControls (Minimalist Floating Map Controls)
  *
- * Desain Minimalis & Ergonomis:
- * - Segmented control tunggal untuk interval GPS (5m, 20m, 50m) dengan latar semi-transparan.
- * - Tombol "Lokasi Saya" terpisah dengan ikon outline murni dan feedback sentuhan halus.
- * - Tombol pengaturan peta dengan ikon roda gigi minimalis untuk penyesuaian izin dan sensor.
- * - Tanpa emoji dekoratif; mematuhi standar aksesibilitas touch target mobile (>= 44dp).
+ * Desain Modern Minimalist Civic Tech:
+ * - Segmented control ramping untuk interval GPS (5m, 20m, 50m).
+ * - Tombol "Lokasi Saya", toggle layer zona rawan, dan pengaturan seragam
+ *   menggunakan CivicIcon outline murni tanpa emoji dekoratif.
+ * - Overlay ringan dengan border tipis #E2E8F0 dan shadow halus agar peta tetap dominan.
  */
 
-import React, { memo } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { memo, useMemo } from "react";
+import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from "react-native";
 import { MapControlsProps } from "../../types/components";
 import { TrackingMode } from "../../types/location";
 import { TRACKING_CONFIG } from "../../constants/tracking";
-
-const MODES: { mode: TrackingMode; label: string }[] = [
-  { mode: "high", label: "5m" },
-  { mode: "balanced", label: "20m" },
-  { mode: "low", label: "50m" },
-];
-
-function CrosshairIcon({ color }: { color: string }) {
-  return (
-    <View style={styles.crosshairBox}>
-      <View style={[styles.crosshairCircle, { borderColor: color }]}>
-        <View style={[styles.crosshairDot, { backgroundColor: color }]} />
-      </View>
-      <View style={[styles.crosshairHLine, { backgroundColor: color }]} />
-      <View style={[styles.crosshairVLine, { backgroundColor: color }]} />
-    </View>
-  );
-}
-
-function GearIcon({ color }: { color: string }) {
-  return (
-    <View style={styles.gearBox}>
-      <View style={[styles.gearOuterCircle, { borderColor: color }]}>
-        <View style={[styles.gearInnerHole, { backgroundColor: color }]} />
-      </View>
-      <View style={[styles.gearTooth, { backgroundColor: color, top: 0, left: 6, width: 2.4, height: 2.5 }]} />
-      <View style={[styles.gearTooth, { backgroundColor: color, bottom: 0, left: 6, width: 2.4, height: 2.5 }]} />
-      <View style={[styles.gearTooth, { backgroundColor: color, left: 0, top: 6, width: 2.5, height: 2.4 }]} />
-      <View style={[styles.gearTooth, { backgroundColor: color, right: 0, top: 6, width: 2.5, height: 2.4 }]} />
-    </View>
-  );
-}
+import { THEME } from "../../constants/theme";
+import { CivicIcon } from "../common/CivicIcon";
+import { SegmentedTabs, SegmentedTabOption } from "../common/CompactControls";
 
 export const MapControls = memo(function MapControls({
   mode,
@@ -57,44 +27,40 @@ export const MapControls = memo(function MapControls({
   isGeofenceVisible = true,
   onToggleGeofence,
 }: MapControlsProps) {
+  const { width } = useWindowDimensions();
+  const isCompactWidth = width < 380;
+
+  const modeOptions = useMemo<SegmentedTabOption<TrackingMode>[]>(
+    () => [
+      { id: "high", label: "5m", accessibilityLabel: `Interval GPS 5m (${TRACKING_CONFIG.high.label})` },
+      { id: "balanced", label: "20m", accessibilityLabel: `Interval GPS 20m (${TRACKING_CONFIG.balanced.label})` },
+      { id: "low", label: "50m", accessibilityLabel: `Interval GPS 50m (${TRACKING_CONFIG.low.label})` },
+    ],
+    []
+  );
+
   return (
     <View style={styles.controlsRow} pointerEvents="box-none">
-      {/* 1. Segmented Control Interval GPS */}
-      <View style={styles.segmentedContainer}>
-        {MODES.map((item) => {
-          const isActive = item.mode === mode;
-          const config = TRACKING_CONFIG[item.mode];
+      {/* 1. Segmented Control Interval GPS (5m, 20m, 50m) */}
+      <SegmentedTabs
+        options={modeOptions}
+        activeId={mode}
+        onChange={onModeChange}
+        size="sm"
+      />
 
-          return (
-            <TouchableOpacity
-              key={item.mode}
-              style={[styles.segmentBtn, isActive && styles.segmentBtnActive]}
-              onPress={() => onModeChange(item.mode)}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel={`Interval GPS ${item.label} (${config.label})`}
-              accessibilityState={{ selected: isActive }}
-              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-            >
-              <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* 2. Sisi Kanan: Tombol Lokasi Saya, Toggle Geofence & Tombol Pengaturan */}
+      {/* 2. Sisi Kanan: Layer Geofence, Lokasi Saya & Pengaturan Peta */}
       <View style={styles.rightActionRow} pointerEvents="box-none">
         {onToggleGeofence && (
           <TouchableOpacity
             style={[
-              styles.geofenceToggleBtn,
-              isGeofenceVisible && styles.geofenceToggleBtnActive,
+              styles.iconPillBtn,
+              isGeofenceVisible && styles.iconPillBtnActive,
             ]}
             onPress={onToggleGeofence}
-            activeOpacity={0.8}
+            activeOpacity={0.78}
             accessibilityRole="button"
+            accessibilityState={{ selected: isGeofenceVisible }}
             accessibilityLabel={
               isGeofenceVisible
                 ? "Sembunyikan lapisan zona rawan bencana"
@@ -102,38 +68,58 @@ export const MapControls = memo(function MapControls({
             }
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           >
-            <Text style={styles.geofenceToggleIcon}>
-              {isGeofenceVisible ? "🛡️" : "⚪"}
-            </Text>
+            <CivicIcon
+              name="layers"
+              size={16}
+              color={isGeofenceVisible ? THEME.colors.primary : THEME.colors.textSecondary}
+              active={isGeofenceVisible}
+              strokeWidth={1.75}
+            />
           </TouchableOpacity>
         )}
 
         <TouchableOpacity
-          style={[styles.recenterBtn, isRecenterDisabled && styles.recenterBtnDisabled]}
+          style={[
+            styles.recenterBtn,
+            isCompactWidth && styles.recenterBtnCompact,
+            isRecenterDisabled && styles.recenterBtnDisabled,
+          ]}
           onPress={onRecenter}
           disabled={isRecenterDisabled}
-          activeOpacity={0.8}
+          activeOpacity={0.78}
           accessibilityRole="button"
           accessibilityLabel="Pusatkan peta ke lokasi saya"
           accessibilityState={{ disabled: isRecenterDisabled }}
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
         >
-          <CrosshairIcon color={isRecenterDisabled ? "#94A3B8" : "#2563EB"} />
-          <Text style={[styles.recenterText, isRecenterDisabled && styles.recenterTextDisabled]}>
-            Lokasi Saya
-          </Text>
+          <CivicIcon
+            name="locate"
+            size={15}
+            color={isRecenterDisabled ? THEME.colors.textMuted : THEME.colors.primary}
+            strokeWidth={1.8}
+          />
+          {!isCompactWidth && (
+            <Text style={[styles.recenterText, isRecenterDisabled && styles.recenterTextDisabled]}>
+              Lokasi Saya
+            </Text>
+          )}
         </TouchableOpacity>
 
         {onOpenSettings && (
           <TouchableOpacity
-            style={styles.settingsBtn}
+            style={styles.iconPillBtn}
             onPress={onOpenSettings}
-            activeOpacity={0.8}
+            activeOpacity={0.78}
             accessibilityRole="button"
             accessibilityLabel="Buka pengaturan peta dan sensor lokasi"
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           >
-            <GearIcon color="#475569" />
+            <CivicIcon
+              name="settings"
+              size={16}
+              color={THEME.colors.textSecondary}
+              strokeWidth={1.75}
+            />
           </TouchableOpacity>
         )}
       </View>
@@ -146,78 +132,50 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 4,
     width: "100%",
-  },
-  segmentedContainer: {
-    flexDirection: "row",
-    backgroundColor: "rgba(255, 255, 255, 0.96)",
-    borderRadius: 20,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 3,
-    gap: 2,
-  },
-  segmentBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 16,
-    minHeight: 28,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  segmentBtnActive: {
-    backgroundColor: "#2563EB",
-  },
-  segmentText: {
-    fontSize: 11.5,
-    fontWeight: "600",
-    color: "#64748B",
-  },
-  segmentTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "700",
+    gap: 8,
   },
   rightActionRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
   },
   recenterBtn: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "rgba(255, 255, 255, 0.96)",
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    minHeight: 34,
+    borderRadius: 18,
+    paddingHorizontal: 11,
+    height: 34,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
     shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 3,
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
     gap: 6,
+  },
+  recenterBtnCompact: {
+    width: 34,
+    paddingHorizontal: 0,
+    justifyContent: "center",
   },
   recenterBtnDisabled: {
     opacity: 0.6,
   },
   recenterText: {
     fontSize: 11.5,
-    fontWeight: "700",
-    color: "#0F172A",
+    fontWeight: "600",
+    color: THEME.colors.textPrimary,
+    letterSpacing: -0.1,
   },
   recenterTextDisabled: {
-    color: "#94A3B8",
+    color: THEME.colors.textMuted,
   },
-  geofenceToggleBtn: {
+  iconPillBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
@@ -225,88 +183,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
     shadowColor: "#0F172A",
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 3,
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
   },
-  geofenceToggleBtnActive: {
-    borderColor: "#EF4444",
-    backgroundColor: "#FEF2F2",
-  },
-  geofenceToggleIcon: {
-    fontSize: 14,
-  },
-  settingsBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "rgba(255, 255, 255, 0.96)",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  crosshairBox: {
-    width: 16,
-    height: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  crosshairCircle: {
-    width: 13,
-    height: 13,
-    borderRadius: 6.5,
-    borderWidth: 1.6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  crosshairDot: {
-    width: 3.5,
-    height: 3.5,
-    borderRadius: 2,
-  },
-  crosshairHLine: {
-    position: "absolute",
-    width: 16,
-    height: 1,
-    top: 7.5,
-  },
-  crosshairVLine: {
-    position: "absolute",
-    width: 1,
-    height: 16,
-    left: 7.5,
-  },
-  gearBox: {
-    width: 15,
-    height: 15,
-    alignItems: "center",
-    justifyContent: "center",
-    position: "relative",
-  },
-  gearOuterCircle: {
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  gearInnerHole: {
-    width: 3,
-    height: 3,
-    borderRadius: 1.5,
-  },
-  gearTooth: {
-    position: "absolute",
-    borderRadius: 0.8,
+  iconPillBtnActive: {
+    borderColor: "#BFDBFE",
+    backgroundColor: THEME.colors.primaryLight,
   },
 });

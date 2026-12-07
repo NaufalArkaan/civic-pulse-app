@@ -1,15 +1,13 @@
 /**
- * Civic Pulse - Redesign Pertemuan 13
- * Component: ReportItem (Modern Minimalist Real-Time Feed Card)
- * Role: Anggota 2 (Lead Frontend & UI Specialist)
+ * Civic Pulse - Compact Minimalist Report Card
+ * Component: ReportItem
  *
- * Desain Modern & Clean (Mengacu pada Screenshot Referensi):
- * - Card membulat (radius 24dp) dengan shadow sangat halus dan border tipis elegan.
- * - Pill badge kategori dan status penanganan dengan warna pastel harmonis.
- * - Foto laporan ditampilkan sebagai elemen heroik berukuran proporsional (height 175dp, radius 18dp)
- *   tanpa terpotong secara canggung, lengkap dengan placeholder resmi jika belum ada foto.
- * - Tombol aksi alur penanganan berbentuk pill modern yang ramah sentuhan (>= 44dp).
- * - React.memo comparator ketat untuk mempertahankan performa 16ms (60 FPS).
+ * Desain Modern Minimalist Civic Tech:
+ * - Kartu ringkas dengan permukaan flat #FFFFFF, border 1px #E2E8F0, bebas shadow berat.
+ * - Hirarki visual jelas: Judul paling menonjol, diikuti status/urgensi, kategori,
+ *   cuplikan 2 baris, dan thumbnail konsisten 76x76 di sisi kanan (bukan foto full-width besar).
+ * - Bebas emoji antarmuka; seluruh ikon memakai CivicIcon seragam.
+ * - React.memo comparator ketat untuk menjaga 60 FPS (<16ms frame time).
  */
 
 import React, { memo, useCallback } from "react";
@@ -26,7 +24,9 @@ import {
   isReportDocumentMedia,
   getReportMediaFilename,
 } from "../../utils/reportMedia";
+import { THEME } from "../../constants/theme";
 import { CivicImage } from "../common/CivicImage";
+import { CivicIcon } from "../common/CivicIcon";
 
 type ReportItemProps = {
   report: Report;
@@ -34,60 +34,28 @@ type ReportItemProps = {
   onPressItem?: (report: Report) => void;
 };
 
-const CATEGORY_ICONS: Record<CivicReportCategory, string> = {
-  "road-damage": "🚧",
-  flood: "🌊",
-  landslide: "⚠️",
-  "street-light": "💡",
-};
-
 const CATEGORY_NAMES: Record<CivicReportCategory, string> = {
   "road-damage": "Jalan Rusak",
-  flood: "Banjir / Genangan",
-  landslide: "Tanah Longsor",
+  flood: "Banjir",
+  landslide: "Longsor",
   "street-light": "Lampu PJU",
 };
 
 const STATUS_LABELS: Record<
   ReportStatus,
-  { label: string; color: string; bg: string; borderColor: string }
+  { label: string; color: string; bg: string }
 > = {
-  submitted: {
-    label: "Diajukan",
-    color: "#D97706",
-    bg: "#FEF3C7",
-    borderColor: "#FDE68A",
-  },
-  verified: {
-    label: "Terverifikasi",
-    color: "#2563EB",
-    bg: "#EFF6FF",
-    borderColor: "#BFDBFE",
-  },
-  in_progress: {
-    label: "Sedang Diproses",
-    color: "#7C3AED",
-    bg: "#F5F3FF",
-    borderColor: "#DDD6FE",
-  },
-  resolved: {
-    label: "Telah Selesai",
-    color: "#059669",
-    bg: "#ECFDF5",
-    borderColor: "#A7F3D0",
-  },
-  rejected: {
-    label: "Ditolak",
-    color: "#DC2626",
-    bg: "#FEF2F2",
-    borderColor: "#FECACA",
-  },
+  submitted: { label: "Diajukan", color: "#B45309", bg: "#FEF3C7" },
+  verified: { label: "Terverifikasi", color: "#1D4ED8", bg: "#EFF6FF" },
+  in_progress: { label: "Diproses", color: "#6D28D9", bg: "#F5F3FF" },
+  resolved: { label: "Selesai", color: "#047857", bg: "#ECFDF5" },
+  rejected: { label: "Ditolak", color: "#B91C1C", bg: "#FEF2F2" },
 };
 
-const SEVERITY_INFO: Record<string, { label: string; color: string; bg: string }> = {
-  high: { label: "Kritis", color: "#DC2626", bg: "#FEE2E2" },
-  medium: { label: "Sedang", color: "#D97706", bg: "#FEF3C7" },
-  low: { label: "Rendah", color: "#059669", bg: "#DCFCE7" },
+const SEVERITY_INFO: Record<string, { label: string; color: string }> = {
+  high: { label: "Kritis", color: "#DC2626" },
+  medium: { label: "Sedang", color: "#D97706" },
+  low: { label: "Rendah", color: "#059669" },
 };
 
 export const ReportItem = memo(
@@ -96,7 +64,6 @@ export const ReportItem = memo(
     onUpdateStatus,
     onPressItem,
   }: ReportItemProps) {
-    const icon = CATEGORY_ICONS[report.category] || "📍";
     const categoryName = CATEGORY_NAMES[report.category] || report.category;
     const statusInfo = STATUS_LABELS[report.status] || STATUS_LABELS.submitted;
     const severity = SEVERITY_INFO[report.severity] || SEVERITY_INFO.medium;
@@ -114,22 +81,22 @@ export const ReportItem = memo(
     const isRecentlyCreated =
       Date.now() - new Date(report.createdAt).getTime() < 3 * 60 * 1000;
 
-    const a11yLabel = `Laporan ${categoryName}: ${report.title}. Status: ${statusInfo.label}. Tingkat urgensi: ${severity.label}.`;
+    const a11yLabel = `Laporan ${categoryName}: ${report.title}. Status: ${statusInfo.label}. Urgensi: ${severity.label}.`;
 
     const scale = useSharedValue(1);
 
     const handlePressIn = useCallback(() => {
-      scale.value = withSpring(0.985, {
-        damping: 15,
-        stiffness: 250,
+      scale.value = withSpring(0.988, {
+        damping: 18,
+        stiffness: 260,
         reduceMotion: ReduceMotion.System,
       });
     }, [scale]);
 
     const handlePressOut = useCallback(() => {
       scale.value = withSpring(1, {
-        damping: 15,
-        stiffness: 250,
+        damping: 18,
+        stiffness: 260,
         reduceMotion: ReduceMotion.System,
       });
     }, [scale]);
@@ -145,128 +112,126 @@ export const ReportItem = memo(
           onPress={() => onPressItem?.(report)}
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
-          activeOpacity={0.85}
+          activeOpacity={0.86}
           accessibilityRole="button"
           accessibilityLabel={a11yLabel}
         >
-          {/* 1. Header Badges: Kategori, Status Penanganan & Urgensi */}
-          <View style={styles.topRow}>
-            <View style={styles.badgeGroup}>
-              <View style={styles.categoryPill}>
-                <Text style={styles.categoryName}>{categoryName}</Text>
+          {/* 1. Main Row: Info di Kiri + Thumbnail Ringkas Konsisten di Kanan */}
+          <View style={styles.mainRow}>
+            <View style={styles.infoCol}>
+              {/* Compact Badges Row */}
+              <View style={styles.badgeRow}>
+                <View style={styles.categoryPill}>
+                  <Text style={styles.categoryText}>{categoryName}</Text>
+                </View>
+
+                <View style={[styles.statusPill, { backgroundColor: statusInfo.bg }]}>
+                  <Text style={[styles.statusText, { color: statusInfo.color }]}>
+                    {statusInfo.label}
+                  </Text>
+                </View>
+
+                <View style={styles.severityInline}>
+                  <View style={[styles.severityDot, { backgroundColor: severity.color }]} />
+                  <Text style={[styles.severityText, { color: severity.color }]}>
+                    {severity.label}
+                  </Text>
+                </View>
+
+                {isRecentlyCreated && (
+                  <View style={styles.liveBadge}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveText}>Baru</Text>
+                  </View>
+                )}
               </View>
 
-              {isRecentlyCreated && (
-                <View style={styles.livePulseBadge}>
-                  <View style={styles.liveDot} />
-                  <Text style={styles.liveBadgeText}>Live</Text>
+              {/* Title (Elemen paling menonjol) */}
+              <Text style={styles.title} numberOfLines={2}>
+                {report.title}
+              </Text>
+
+              {/* Description Snippet (Maks 2 baris) */}
+              {report.description ? (
+                <Text style={styles.description} numberOfLines={2}>
+                  {report.description}
+                </Text>
+              ) : null}
+            </View>
+
+            {/* Right Consistent Compact Media Thumbnail (76x76) */}
+            <View style={styles.thumbBox}>
+              {isDocument ? (
+                <View style={styles.docThumb} accessibilityLabel={`Lampiran dokumen ${docFilename || "PDF"}`}>
+                  <CivicIcon name="file" size={22} color={THEME.colors.primary} strokeWidth={1.75} />
+                  <Text style={styles.docThumbLabel} numberOfLines={1}>
+                    PDF
+                  </Text>
                 </View>
+              ) : (
+                <CivicImage
+                  uri={photoUri}
+                  category={report.category}
+                  style={styles.thumbPhoto}
+                  contentFit="cover"
+                  label={report.title}
+                  compact
+                  accessibilityLabel={`Foto bukti laporan ${report.title}`}
+                />
               )}
             </View>
-
-            <View style={styles.rightBadges}>
-              <View
-                style={[
-                  styles.statusPill,
-                  { backgroundColor: statusInfo.bg, borderColor: statusInfo.borderColor },
-                ]}
-              >
-                <Text style={[styles.statusText, { color: statusInfo.color }]}>
-                  {statusInfo.label}
-                </Text>
-              </View>
-
-              <View style={[styles.severityPill, { backgroundColor: severity.bg }]}>
-                <Text style={[styles.severityText, { color: severity.color }]}>
-                  {severity.label}
-                </Text>
-              </View>
-            </View>
           </View>
 
-          {/* 2. Judul & Deskripsi Laporan */}
-          <View style={styles.contentSection}>
-            <Text style={styles.title} numberOfLines={2}>
-              {report.title}
-            </Text>
-            {report.description ? (
-              <Text style={styles.description} numberOfLines={2}>
-                {report.description}
-              </Text>
-            ) : null}
-          </View>
-
-          {/* 3. Hero Photo Showcase Area (Ukuran Konsisten & Proporsional) */}
-          <View style={styles.mediaContainer}>
-            {isDocument ? (
-              <View style={styles.documentCardBox}>
-                <View style={styles.documentIconCircle}>
-                  <Text style={styles.documentIconText}>📄</Text>
-                </View>
-                <View style={styles.documentTextCol}>
-                  <Text style={styles.documentFilename} numberOfLines={1}>
-                    {docFilename || "Dokumen_Bukti.pdf"}
-                  </Text>
-                  <Text style={styles.documentSubText}>
-                    Dokumen lampiran resmi • Ketuk untuk membaca
-                  </Text>
-                </View>
-                <Text style={styles.documentActionArrow}>→</Text>
-              </View>
-            ) : (
-              <CivicImage
-                uri={photoUri}
-                category={report.category}
-                style={styles.heroPhoto}
-                contentFit="cover"
-                label={report.title}
-                accessibilityLabel={`Foto bukti laporan ${report.title}`}
-              />
-            )}
-          </View>
-
-          {/* 4. Footer Metadata & Tombol Aksi Workflow */}
+          {/* 2. Compact Footer Row: Waktu & Aksi Ringkas */}
           <View style={styles.footerRow}>
             <View style={styles.metaLeft}>
-              <Text style={styles.timestampText}>🕒 {formattedDate}</Text>
+              <CivicIcon name="clock" size={12} color={THEME.colors.textMuted} strokeWidth={1.75} />
+              <Text style={styles.timestampText}>{formattedDate}</Text>
             </View>
 
-            {/* Quick Action Workflow Buttons */}
             <View style={styles.actionGroup}>
-              {onUpdateStatus && report.status === "submitted" && (
+              {onUpdateStatus && report.status === "submitted" ? (
                 <TouchableOpacity
-                  style={styles.verifyPillBtn}
+                  style={styles.verifyBtn}
                   onPress={() => onUpdateStatus(report.id, "verified")}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityRole="button"
                   accessibilityLabel="Verifikasi laporan ini"
                 >
-                  <Text style={styles.verifyPillText}>✓ Verifikasi</Text>
+                  <CivicIcon name="check" size={11} color="#FFFFFF" strokeWidth={2.2} />
+                  <Text style={styles.actionBtnText}>Verifikasi</Text>
                 </TouchableOpacity>
-              )}
-
-              {onUpdateStatus && report.status === "verified" && (
+              ) : onUpdateStatus && report.status === "verified" ? (
                 <TouchableOpacity
-                  style={styles.progressPillBtn}
+                  style={styles.progressBtn}
                   onPress={() => onUpdateStatus(report.id, "in_progress")}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityRole="button"
-                  accessibilityLabel="Tandai laporan sedang diproses petugas"
+                  accessibilityLabel="Tandai laporan sedang diproses"
                 >
-                  <Text style={styles.progressPillText}>⚙️ Proses</Text>
+                  <Text style={styles.actionBtnText}>Proses</Text>
                 </TouchableOpacity>
-              )}
-
-              {onUpdateStatus && report.status === "in_progress" && (
+              ) : onUpdateStatus && report.status === "in_progress" ? (
                 <TouchableOpacity
-                  style={styles.resolvePillBtn}
+                  style={styles.resolveBtn}
                   onPress={() => onUpdateStatus(report.id, "resolved")}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                   accessibilityRole="button"
-                  accessibilityLabel="Tandai laporan telah selesai ditangani"
+                  accessibilityLabel="Tandai laporan telah selesai"
                 >
-                  <Text style={styles.resolvePillText}>✨ Selesai</Text>
+                  <CivicIcon name="check" size={11} color="#FFFFFF" strokeWidth={2.2} />
+                  <Text style={styles.actionBtnText}>Selesai</Text>
                 </TouchableOpacity>
+              ) : (
+                <View style={styles.detailCue}>
+                  <Text style={styles.detailCueText}>Lihat Detail</Text>
+                  <CivicIcon
+                    name="chevron-right"
+                    size={12}
+                    color={THEME.colors.primary}
+                    strokeWidth={2}
+                  />
+                </View>
               )}
             </View>
           </View>
@@ -280,6 +245,7 @@ export const ReportItem = memo(
       prevProps.report.status === nextProps.report.status &&
       prevProps.report.severity === nextProps.report.severity &&
       prevProps.report.category === nextProps.report.category &&
+      prevProps.report.isSimulation === nextProps.report.isSimulation &&
       prevProps.report.mediaPath === nextProps.report.mediaPath &&
       prevProps.report.title === nextProps.report.title &&
       prevProps.report.description === nextProps.report.description &&
@@ -293,219 +259,184 @@ export const ReportItem = memo(
 const styles = StyleSheet.create({
   card: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 24,
-    padding: 16,
-    marginHorizontal: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: "rgba(15, 23, 42, 0.05)",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 12,
-    elevation: 2,
-  },
-  topRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 10,
-    gap: 8,
-  },
-  badgeGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  categoryPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#F8FAFC",
-    paddingHorizontal: 10,
-    paddingVertical: 5,
     borderRadius: 16,
+    padding: 14,
+    marginHorizontal: 16,
+    marginBottom: 10,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: THEME.colors.border,
   },
-  categoryIcon: {
-    fontSize: 13,
-    marginRight: 5,
-  },
-  categoryName: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#334155",
-  },
-  livePulseBadge: {
+  mainRow: {
     flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#ECFDF5",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    gap: 12,
+    alignItems: "flex-start",
+  },
+  infoCol: {
+    flex: 1,
     gap: 4,
   },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#10B981",
-  },
-  liveBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    color: "#059669",
-    letterSpacing: 0.2,
-  },
-  rightBadges: {
+  badgeRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    flexWrap: "wrap",
+    gap: 5,
+    marginBottom: 2,
+  },
+  categoryPill: {
+    backgroundColor: "#F1F5F9",
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+  },
+  categoryText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: "#334155",
   },
   statusPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 14,
-    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
   },
   statusText: {
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: -0.1,
+    fontSize: 10.5,
+    fontWeight: "600",
   },
-  severityPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+  severityInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3.5,
+    paddingHorizontal: 2,
+  },
+  severityDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
   },
   severityText: {
     fontSize: 10.5,
-    fontWeight: "700",
+    fontWeight: "600",
   },
-  contentSection: {
-    marginBottom: 10,
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#0F172A",
-    lineHeight: 22,
-    letterSpacing: -0.2,
-  },
-  description: {
-    fontSize: 13,
-    color: "#64748B",
-    lineHeight: 19,
-    marginTop: 4,
-  },
-  mediaContainer: {
-    borderRadius: 18,
-    overflow: "hidden",
-    marginBottom: 12,
-  },
-  heroPhoto: {
-    width: "100%",
-    height: 175,
-    borderRadius: 18,
-  },
-  documentCardBox: {
+  liveBadge: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F8FAFC",
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    gap: 12,
+    backgroundColor: "#ECFDF5",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    gap: 3,
   },
-  documentIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "#EFF6FF",
+  liveDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: "#10B981",
+  },
+  liveText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#047857",
+  },
+  title: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: THEME.colors.textPrimary,
+    lineHeight: 20,
+    letterSpacing: -0.15,
+  },
+  description: {
+    fontSize: 12.5,
+    color: THEME.colors.textSecondary,
+    lineHeight: 17.5,
+  },
+  thumbBox: {
+    width: 76,
+    height: 76,
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  thumbPhoto: {
+    width: "100%",
+    height: "100%",
+  },
+  docThumb: {
+    flex: 1,
+    backgroundColor: THEME.colors.primaryLight,
     alignItems: "center",
     justifyContent: "center",
+    gap: 4,
   },
-  documentIconText: {
-    fontSize: 22,
-  },
-  documentTextCol: {
-    flex: 1,
-  },
-  documentFilename: {
-    fontSize: 13,
+  docThumbLabel: {
+    fontSize: 10,
     fontWeight: "700",
-    color: "#0F172A",
-  },
-  documentSubText: {
-    fontSize: 11,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  documentActionArrow: {
-    fontSize: 16,
-    color: "#2563EB",
-    fontWeight: "700",
-    paddingRight: 4,
+    color: THEME.colors.primary,
   },
   footerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingTop: 8,
+    marginTop: 10,
+    paddingTop: 9,
     borderTopWidth: 1,
-    borderTopColor: "rgba(15, 23, 42, 0.04)",
+    borderTopColor: THEME.colors.divider,
   },
   metaLeft: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 5,
   },
   timestampText: {
     fontSize: 11.5,
-    color: "#94A3B8",
+    color: THEME.colors.textMuted,
     fontWeight: "500",
   },
   actionGroup: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 6,
   },
-  verifyPillBtn: {
-    backgroundColor: "#2563EB",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-    minHeight: 34,
-    justifyContent: "center",
+  verifyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: THEME.colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    gap: 4,
   },
-  verifyPillText: {
-    color: "#FFFFFF",
-    fontSize: 11.5,
-    fontWeight: "700",
+  progressBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#6D28D9",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
-  progressPillBtn: {
-    backgroundColor: "#7C3AED",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-    minHeight: 34,
-    justifyContent: "center",
-  },
-  progressPillText: {
-    color: "#FFFFFF",
-    fontSize: 11.5,
-    fontWeight: "700",
-  },
-  resolvePillBtn: {
+  resolveBtn: {
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: "#059669",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-    minHeight: 34,
-    justifyContent: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    gap: 4,
   },
-  resolvePillText: {
+  actionBtnText: {
     color: "#FFFFFF",
     fontSize: 11.5,
-    fontWeight: "700",
+    fontWeight: "600",
+  },
+  detailCue: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  detailCueText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: THEME.colors.primary,
   },
 });

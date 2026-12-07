@@ -1,14 +1,15 @@
 /**
  * Civic Pulse - Modul LBS & Geofencing
  * Component: GeofenceOverlay
- * Merender Lingkaran Batas Radius Bahaya (<Circle />) dan Marker Pusat Zona Rawan
- * Role: Anggota 1 (Lead System Architect) & Anggota 2 (Lead Frontend Specialist)
+ * Merender Lingkaran Batas Radius Bahaya (<Circle />) dengan opacity lembut
+ * dan label marker ringkas tanpa emoji agar peta tetap mudah dibaca.
  */
 
 import React, { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Circle, Marker } from "react-native-maps";
 import { DisasterHazardZone } from "../../types/geofence";
+import { THEME } from "../../constants/theme";
 
 interface GeofenceOverlayProps {
   zones: DisasterHazardZone[];
@@ -16,22 +17,19 @@ interface GeofenceOverlayProps {
   onSelectZone: (zone: DisasterHazardZone) => void;
 }
 
-const getCategoryIcon = (category: DisasterHazardZone["category"]): string => {
-  switch (category) {
-    case "flood":
-      return "🌊";
-    case "landslide":
-      return "⛰️";
-    case "road_subsidence":
-      return "🚧";
-    case "fallen_tree":
-      return "🌳";
-    case "infrastructure_collapse":
-      return "⚠️";
-    default:
-      return "🚨";
-  }
-};
+/**
+ * Melembutkan alpha warna rgba(...) pada lingkaran geofence agar tidak menutupi jalan & bangunan peta.
+ */
+function softenFillColor(color: string, maxAlpha = 0.13): string {
+  const match = color.match(
+    /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/i
+  );
+  if (!match) return color;
+  const [, r, g, b, rawAlpha] = match;
+  const parsed = Number.parseFloat(rawAlpha);
+  const clamped = Number.isFinite(parsed) ? Math.min(parsed, maxAlpha) : maxAlpha;
+  return `rgba(${r}, ${g}, ${b}, ${clamped})`;
+}
 
 export const GeofenceOverlay = memo(function GeofenceOverlay({
   zones,
@@ -44,31 +42,34 @@ export const GeofenceOverlay = memo(function GeofenceOverlay({
     <>
       {zones.map((zone) => {
         const isDynamic = zone.id.startsWith("report_zone_");
+        const shortName = zone.name
+          .replace(/Zona (Rawan|Bahaya|Waspada)\s*:?\s*/i, "")
+          .trim();
 
         return (
           <React.Fragment key={zone.id}>
-            {/* Lingkaran Radius Bahaya Geofence */}
+            {/* Lingkaran Radius Bahaya Geofence dengan fill lembut */}
             <Circle
               center={zone.center}
               radius={zone.radiusMeters}
-              fillColor={zone.fillColor}
+              fillColor={softenFillColor(zone.fillColor, 0.13)}
               strokeColor={zone.strokeColor}
-              strokeWidth={2}
+              strokeWidth={1.5}
               zIndex={1}
             />
 
-            {/* Marker Pusat Zona Rawan Bencana */}
+            {/* Label Ringkas Pusat Zona (bebas emoji, maks 1 baris) */}
             <Marker
               coordinate={zone.center}
               onPress={() => onSelectZone(zone)}
               tracksViewChanges={false}
-              centerOffset={isDynamic ? { x: 0, y: -28 } : undefined}
+              centerOffset={isDynamic ? { x: 0, y: -30 } : undefined}
               zIndex={isDynamic ? 12 : 2}
             >
-              <View style={[styles.markerBadge, { borderColor: zone.strokeColor }]}>
-                <Text style={styles.markerIcon}>{getCategoryIcon(zone.category)}</Text>
-                <Text style={styles.markerText} numberOfLines={1}>
-                  {zone.name.replace(/Zona (Rawan|Bahaya|Waspada)\s*:?\s*/i, "")}
+              <View style={[styles.markerBadge, { borderColor: `${zone.strokeColor}66` }]}>
+                <View style={[styles.categoryDot, { backgroundColor: zone.strokeColor }]} />
+                <Text style={styles.markerText} numberOfLines={1} ellipsizeMode="tail">
+                  {shortName}
                 </Text>
               </View>
             </Marker>
@@ -81,27 +82,30 @@ export const GeofenceOverlay = memo(function GeofenceOverlay({
 
 const styles = StyleSheet.create({
   markerBadge: {
-    backgroundColor: "rgba(15, 23, 42, 0.92)",
+    backgroundColor: "rgba(255, 255, 255, 0.95)",
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
+    borderRadius: 12,
+    borderWidth: 1,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
     shadowRadius: 3,
-    elevation: 4,
-    maxWidth: 180,
+    elevation: 2,
+    maxWidth: 148,
+    gap: 5,
   },
-  markerIcon: {
-    fontSize: 12,
-    marginRight: 4,
+  categoryDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   markerText: {
-    color: "#F8FAFC",
-    fontSize: 10,
-    fontWeight: "700",
+    color: THEME.colors.textPrimary,
+    fontSize: 10.5,
+    fontWeight: "600",
+    flexShrink: 1,
   },
 });

@@ -1,18 +1,18 @@
 /**
- * Civic Pulse - Pertemuan 13
- * Component: ReportSyncBanner (Minimalist Connection & Sync Status Card)
- * Role: Anggota 2 (Lead Frontend) & Anggota 3 (Lead Network & Reliability - Robi)
+ * Civic Pulse - Minimalist Inline Connection & Sync Status Bar
+ * Component: ReportSyncBanner
  *
- * Desain Modern & Minimalis:
- * - Pill status koneksi: Online (Emerald Green), Offline (Amber), Syncing (Civic Blue).
- * - Informasi status sinkronisasi laporan yang jujur dan transparan.
- * - Tombol aksi simulasi jaringan yang ringkas.
+ * Menggantikan kartu koneksi besar dengan bar status inline yang ringkas:
+ * - Chip status jaringan (Online / Menyambung / Offline)
+ * - Chip status sinkronisasi (Sinkron / Menyinkronkan / Antrean / Gagal)
+ * - Tombol kecil untuk simulasi mode Offline / Online tanpa memakan ruang vertikal.
  */
 
 import React, { memo } from "react";
-import { StyleSheet, Text, View, TouchableOpacity } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { NetworkState, SyncState } from "../../types/sync";
 import { networkService } from "../../services/network/networkService";
+import { InlineStatusChip, InlineStatusTone } from "../common/CompactControls";
 
 type ReportSyncBannerProps = {
   networkState: NetworkState;
@@ -31,219 +31,79 @@ export const ReportSyncBanner = memo(function ReportSyncBanner({
   const isReconnecting = networkState.status === "reconnecting";
 
   function handleToggleNetworkSimulation() {
-    if (isOnline) {
-      networkService.simulateNetworkState("offline");
-    } else {
-      networkService.simulateNetworkState("online");
-    }
+    networkService.simulateNetworkState(isOnline ? "offline" : "online");
+  }
+
+  const netTone: InlineStatusTone = isOnline
+    ? "success"
+    : isReconnecting
+    ? "warning"
+    : "danger";
+
+  const netLabel = isOnline
+    ? "Online"
+    : isReconnecting
+    ? "Menyambung"
+    : "Offline";
+
+  let syncLabel = "Sinkron";
+  let syncTone: InlineStatusTone = "info";
+  let onPressSync: (() => void) | undefined;
+
+  if (syncState === "pending") {
+    syncLabel = "Kirim Antrean";
+    syncTone = "warning";
+    onPressSync = onProcessOutbox;
+  } else if (syncState === "syncing") {
+    syncLabel = "Menyinkronkan";
+    syncTone = "info";
+  } else if (syncState === "failed") {
+    syncLabel = "Gagal Sinkron";
+    syncTone = "danger";
+    onPressSync = onProcessOutbox;
+  } else if (!isOnline) {
+    syncLabel = "Cache Lokal";
+    syncTone = "neutral";
   }
 
   return (
-    <View style={styles.cardContainer}>
-      <View style={styles.cardHeaderRow}>
-        {/* Status Koneksi Pill */}
-        <View
-          style={[
-            styles.statusPill,
-            isOnline
-              ? styles.statusPillOnline
-              : isReconnecting
-              ? styles.statusPillReconnecting
-              : styles.statusPillOffline,
-          ]}
-        >
-          <View
-            style={[
-              styles.pulseDot,
-              isOnline
-                ? styles.pulseDotOnline
-                : isReconnecting
-                ? styles.pulseDotReconnecting
-                : styles.pulseDotOffline,
-            ]}
-          />
-          <Text
-            style={[
-              styles.statusPillText,
-              isOnline
-                ? styles.statusTextOnline
-                : isReconnecting
-                ? styles.statusTextReconnecting
-                : styles.statusTextOffline,
-            ]}
-          >
-            {isOnline
-              ? "Online • Sinkronisasi Aktif"
-              : isReconnecting
-              ? "Menyambung Ulang..."
-              : "Mode Offline • Cache Lokal"}
-          </Text>
-        </View>
-
-        {/* Action Toggle Network Simulation Pill */}
-        <TouchableOpacity
-          style={[styles.simPill, !isOnline && styles.simPillOffline]}
-          onPress={handleToggleNetworkSimulation}
-          activeOpacity={0.7}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel="Ubah simulasi jaringan"
-        >
-          <Text style={[styles.simPillText, !isOnline && styles.simPillTextOffline]}>
-            {isOnline ? "Sim. Offline" : "Kembali Online"}
-          </Text>
-        </TouchableOpacity>
+    <View style={styles.inlineBar}>
+      <View style={styles.leftGroup}>
+        <InlineStatusChip label={netLabel} tone={netTone} showDot />
+        <InlineStatusChip
+          label={syncLabel}
+          tone={syncTone}
+          onPress={onPressSync}
+          accessibilityLabel={
+            onPressSync ? "Kirim antrean laporan offline sekarang" : `Status sinkronisasi: ${syncLabel}`
+          }
+        />
       </View>
 
-      {/* Baris Status Sinkronisasi Laporan & Outbox Queue */}
-      {syncState !== "idle" && syncState !== "synced" && (
-        <View style={styles.syncStateRow}>
-          {syncState === "pending" ? (
-            <TouchableOpacity
-              onPress={onProcessOutbox}
-              activeOpacity={0.7}
-              style={styles.pendingOutboxButton}
-              accessibilityRole="button"
-              accessibilityLabel="Kirim antrean laporan offline sekarang"
-            >
-              <Text style={styles.pendingOutboxText}>
-                ⏳ Ada laporan menunggu sinkronisasi •{" "}
-                <Text style={styles.pendingActionUnderline}>Kirim Sekarang</Text>
-              </Text>
-            </TouchableOpacity>
-          ) : syncState === "syncing" ? (
-            <Text style={styles.syncingText}>🔄 Menyinkronkan data...</Text>
-          ) : syncState === "failed" ? (
-            <Text style={styles.failedText}>⚠️ Sinkronisasi gagal, akan dicoba ulang</Text>
-          ) : null}
-        </View>
-      )}
+      <InlineStatusChip
+        label={isOnline ? "Offline" : "Online"}
+        tone={isOnline ? "neutral" : "info"}
+        onPress={handleToggleNetworkSimulation}
+        accessibilityLabel={isOnline ? "Aktifkan simulasi mode offline" : "Kembali ke mode online"}
+      />
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  cardContainer: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: "rgba(15, 23, 42, 0.05)",
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  cardHeaderRow: {
+  inlineBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
     gap: 8,
   },
-  statusPill: {
+  leftGroup: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 16,
     gap: 6,
-    flex: 1,
-  },
-  statusPillOnline: {
-    backgroundColor: "#F0FDF4",
-    borderWidth: 1,
-    borderColor: "#DCFCE7",
-  },
-  statusPillReconnecting: {
-    backgroundColor: "#FFFBEB",
-    borderWidth: 1,
-    borderColor: "#FEF3C7",
-  },
-  statusPillOffline: {
-    backgroundColor: "#FEF2F2",
-    borderWidth: 1,
-    borderColor: "#FEE2E2",
-  },
-  pulseDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  pulseDotOnline: {
-    backgroundColor: "#16A34A",
-  },
-  pulseDotReconnecting: {
-    backgroundColor: "#D97706",
-  },
-  pulseDotOffline: {
-    backgroundColor: "#DC2626",
-  },
-  statusPillText: {
-    fontSize: 12,
-    fontWeight: "600",
-    letterSpacing: -0.1,
-  },
-  statusTextOnline: {
-    color: "#15803D",
-  },
-  statusTextReconnecting: {
-    color: "#B45309",
-  },
-  statusTextOffline: {
-    color: "#B91C1C",
-  },
-  simPill: {
-    paddingVertical: 5,
-    paddingHorizontal: 10,
-    borderRadius: 14,
-    backgroundColor: "#F1F5F9",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  simPillOffline: {
-    backgroundColor: "#EFF6FF",
-    borderColor: "#BFDBFE",
-  },
-  simPillText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  simPillTextOffline: {
-    color: "#2563EB",
-  },
-  syncStateRow: {
-    marginTop: 8,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
-  },
-  pendingOutboxButton: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  pendingOutboxText: {
-    fontSize: 12,
-    color: "#B45309",
-    fontWeight: "500",
-  },
-  pendingActionUnderline: {
-    textDecorationLine: "underline",
-    fontWeight: "700",
-  },
-  syncingText: {
-    fontSize: 12,
-    color: "#2563EB",
-    fontWeight: "500",
-  },
-  failedText: {
-    fontSize: 12,
-    color: "#DC2626",
-    fontWeight: "500",
+    flexShrink: 1,
   },
 });

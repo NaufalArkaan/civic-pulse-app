@@ -1,139 +1,178 @@
 /**
  * Civic Pulse - Modul Dokumen
- * Component: VaultFileList (Daftar Dokumen Minimalis & Ergonomis)
- * Role: Anggota 2 (Lead Frontend & Performance Specialist)
+ * Component: VaultFileList (Modern Mobile File List + Pencarian & Filter Adaptif)
  */
 
-import React, { memo, useCallback } from "react";
-import {
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-  FlatList,
-  ListRenderItem,
-} from "react-native";
-import { VaultFile } from "../../types/vault";
+import React, { memo, useMemo, useState } from "react";
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { THEME } from "../../constants/theme";
+import { VaultFileListProps } from "../../types/components";
+import { CivicIcon } from "../common";
 import { VaultFileItem } from "./VaultFileItem";
 
-interface VaultFileListProps {
-  files: VaultFile[];
-  onOpenFile: (file: VaultFile) => void;
-  onDeleteFile: (id: string) => void;
-  onAddFile: () => void;
-  isImporting?: boolean;
-}
+type FileTypeFilter = "all" | "photo" | "document";
 
 export const VaultFileList = memo(function VaultFileList({
   files,
   onOpenFile,
-  onDeleteFile,
-  onAddFile,
-  isImporting = false,
+  onOpenFileMenu,
 }: VaultFileListProps) {
-  const renderItem: ListRenderItem<VaultFile> = useCallback(
-    ({ item }) => (
-      <VaultFileItem
-        item={item}
-        onOpen={onOpenFile}
-        onDelete={onDeleteFile}
-      />
-    ),
-    [onOpenFile, onDeleteFile]
-  );
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<FileTypeFilter>("all");
 
-  const keyExtractor = useCallback((item: VaultFile) => item.id, []);
+  // Tampilkan pencarian & filter otomatis saat jumlah berkas sudah banyak (>= 4) atau sedang aktif
+  const showSearchAndFilter = files.length >= 4 || query.length > 0 || typeFilter !== "all";
+
+  const filteredFiles = useMemo(() => {
+    const norm = query.trim().toLowerCase();
+    return files.filter((file) => {
+      if (typeFilter === "photo" && file.category !== "photo") return false;
+      if (typeFilter === "document" && file.category === "photo") return false;
+      if (norm && !file.displayName.toLowerCase().includes(norm)) return false;
+      return true;
+    });
+  }, [files, query, typeFilter]);
 
   return (
     <View style={styles.container}>
-      {/* Header Baris Tunggal dengan Tombol Tambah Berkas Utama */}
-      <View style={styles.headerRow}>
-        <View style={styles.titleBox}>
-          <Text style={styles.sectionTitle}>Daftar Berkas</Text>
-          <Text style={styles.fileCount}>{files.length} berkas tersimpan</Text>
+      {showSearchAndFilter && (
+        <View style={styles.controlsBox}>
+          <View style={styles.searchBar}>
+            <CivicIcon name="search" size={16} color={THEME.colors.textTertiary} />
+            <TextInput
+              style={styles.searchInput}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Cari dokumen..."
+              placeholderTextColor={THEME.colors.textTertiary}
+              returnKeyType="search"
+            />
+            {query.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setQuery("")}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Hapus pencarian"
+              >
+                <CivicIcon name="close" size={14} color={THEME.colors.textSecondary} />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={styles.filterRow}>
+            {(
+              [
+                { id: "all", label: "Semua" },
+                { id: "photo", label: "Foto" },
+                { id: "document", label: "Dokumen" },
+              ] as { id: FileTypeFilter; label: string }[]
+            ).map((chip) => {
+              const active = typeFilter === chip.id;
+              return (
+                <TouchableOpacity
+                  key={chip.id}
+                  style={[styles.filterChip, active && styles.filterChipActive]}
+                  onPress={() => setTypeFilter(chip.id)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    {chip.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
+      )}
 
-        <TouchableOpacity
-          style={[styles.addFileBtn, isImporting && styles.btnDisabled]}
-          onPress={onAddFile}
-          disabled={isImporting}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Tambah berkas baru"
-        >
-          <Text style={styles.addFileBtnText}>
-            {isImporting ? "Memproses..." : "+ Tambah Berkas"}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Daftar Berkas */}
-      <FlatList
-        data={files}
-        renderItem={renderItem}
-        keyExtractor={keyExtractor}
-        scrollEnabled={false}
-        contentContainerStyle={styles.listContent}
-      />
+      {filteredFiles.length === 0 ? (
+        <View style={styles.emptyFilterCard}>
+          <Text style={styles.emptyFilterText}>Tidak ada dokumen yang cocok.</Text>
+        </View>
+      ) : (
+        <View style={styles.listSurface}>
+          {filteredFiles.map((item, idx) => (
+            <VaultFileItem
+              key={item.id}
+              item={item}
+              onOpen={onOpenFile}
+              onOpenMenu={onOpenFileMenu}
+              isLast={idx === filteredFiles.length - 1}
+            />
+          ))}
+        </View>
+      )}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 16,
-    marginTop: 10,
+    width: "100%",
   },
-  headerRow: {
+  controlsBox: {
+    marginBottom: THEME.spacing.md,
+    gap: THEME.spacing.sm,
+  },
+  searchBar: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    backgroundColor: THEME.colors.surface,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    marginBottom: 12,
-    shadowColor: "#0F172A",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
+    borderColor: THEME.colors.border,
+    borderRadius: THEME.radius.md,
+    paddingHorizontal: THEME.spacing.md,
+    minHeight: 42,
+    gap: THEME.spacing.sm,
   },
-  titleBox: {
+  searchInput: {
     flex: 1,
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  fileCount: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 1,
-  },
-  addFileBtn: {
-    backgroundColor: "#2563EB",
-    paddingHorizontal: 14,
+    fontSize: 14,
+    color: THEME.colors.textPrimary,
     paddingVertical: 8,
-    borderRadius: 18,
-    shadowColor: "#2563EB",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
   },
-  btnDisabled: {
-    opacity: 0.6,
+  filterRow: {
+    flexDirection: "row",
+    gap: THEME.spacing.sm,
   },
-  addFileBtnText: {
-    color: "#FFFFFF",
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: THEME.radius.full,
+    backgroundColor: THEME.colors.surface,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+  },
+  filterChipActive: {
+    backgroundColor: THEME.colors.primaryLight,
+    borderColor: THEME.colors.primary,
+  },
+  filterChipText: {
     fontSize: 12.5,
-    fontWeight: "700",
+    fontWeight: "500",
+    color: THEME.colors.textSecondary,
   },
-  listContent: {
-    paddingBottom: 8,
+  filterChipTextActive: {
+    color: THEME.colors.primary,
+    fontWeight: "600",
+  },
+  listSurface: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    overflow: "hidden",
+  },
+  emptyFilterCard: {
+    backgroundColor: THEME.colors.surface,
+    borderRadius: THEME.radius.lg,
+    borderWidth: 1,
+    borderColor: THEME.colors.border,
+    paddingVertical: THEME.spacing.xl,
+    alignItems: "center",
+  },
+  emptyFilterText: {
+    fontSize: 13.5,
+    color: THEME.colors.textSecondary,
   },
 });
