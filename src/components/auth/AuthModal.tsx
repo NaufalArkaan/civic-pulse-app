@@ -163,6 +163,8 @@ export const AuthModal = memo(function AuthModal({
                 onPress={handleClose}
                 disabled={loading}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup dialog autentikasi"
               >
                 <Text style={styles.closeBtnText}>✕</Text>
               </TouchableOpacity>
@@ -179,6 +181,9 @@ export const AuthModal = memo(function AuthModal({
                     setSuccessMessage(null);
                   }}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tab Masuk"
+                  accessibilityState={{ selected: mode === "login" }}
                 >
                   <Text style={[styles.modeTabText, mode === "login" && styles.modeTabTextActive]}>
                     Masuk
@@ -193,6 +198,9 @@ export const AuthModal = memo(function AuthModal({
                     setSuccessMessage(null);
                   }}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tab Daftar Baru"
+                  accessibilityState={{ selected: mode === "register" }}
                 >
                   <Text
                     style={[styles.modeTabText, mode === "register" && styles.modeTabTextActive]}
@@ -257,6 +265,7 @@ export const AuthModal = memo(function AuthModal({
                     value={fullName}
                     onChangeText={setFullName}
                     editable={!loading}
+                    accessibilityLabel="Nama Lengkap Pelapor"
                   />
                 </View>
               )}
@@ -272,6 +281,7 @@ export const AuthModal = memo(function AuthModal({
                   autoCapitalize="none"
                   keyboardType="email-address"
                   editable={!loading}
+                  accessibilityLabel="Email"
                 />
               </View>
 
@@ -286,6 +296,7 @@ export const AuthModal = memo(function AuthModal({
                     onChangeText={setPhone}
                     keyboardType="phone-pad"
                     editable={!loading}
+                    accessibilityLabel="Nomor Telepon"
                   />
                 </View>
               )}
@@ -301,6 +312,7 @@ export const AuthModal = memo(function AuthModal({
                     onChangeText={setPassword}
                     secureTextEntry
                     editable={!loading}
+                    accessibilityLabel="Kata Sandi"
                   />
                 </View>
               )}
@@ -313,6 +325,8 @@ export const AuthModal = memo(function AuthModal({
                     setErrorMessage(null);
                   }}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Lupa kata sandi?"
                 >
                   <Text style={styles.forgotBtnText}>Lupa kata sandi?</Text>
                 </TouchableOpacity>
@@ -326,6 +340,8 @@ export const AuthModal = memo(function AuthModal({
                     setErrorMessage(null);
                   }}
                   activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Kembali ke halaman Masuk"
                 >
                   <Text style={styles.forgotBtnText}>Kembali ke halaman Masuk</Text>
                 </TouchableOpacity>
@@ -341,6 +357,17 @@ export const AuthModal = memo(function AuthModal({
                 onPress={handleSubmit}
                 disabled={loading}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: loading }}
+                accessibilityLabel={
+                  mode === "login"
+                    ? "Masuk Sekarang"
+                    : mode === "register"
+                    ? "Daftar Akun"
+                    : mode === "admin_login"
+                    ? "Masuk Panel Admin"
+                    : "Kirim Tautan Reset"
+                }
               >
                 {loading ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />

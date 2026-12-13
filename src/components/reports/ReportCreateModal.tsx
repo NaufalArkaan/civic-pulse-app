@@ -639,6 +639,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                         placeholder="-7.9826"
                         placeholderTextColor="#94A3B8"
                         editable={!isSubmitting}
+                        accessibilityLabel="Koordinat Latitude"
                       />
                       <TouchableOpacity
                         style={styles.negateToggleBtn}
@@ -652,6 +653,8 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                           }
                         }}
                         hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Ubah tanda positif atau negatif latitude"
                       >
                         <Text style={styles.negateToggleText}>±</Text>
                       </TouchableOpacity>
@@ -670,6 +673,7 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                       placeholder="112.6308"
                       placeholderTextColor="#94A3B8"
                       editable={!isSubmitting}
+                      accessibilityLabel="Koordinat Longitude"
                     />
                   </View>
                 </View>
@@ -689,6 +693,9 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                           setLongitude(lm.lng.toString());
                         }}
                         activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Titik cepat ${lm.label}`}
+                        accessibilityState={{ selected: isSelected }}
                       >
                         <Text
                           style={[styles.quickLocChipText, isSelected && styles.quickLocChipTextActive]}
@@ -913,6 +920,10 @@ export const ReportCreateModal = React.memo(function ReportCreateModal({
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel="Kirim Laporan"
+                accessibilityState={{
+                  disabled:
+                    !isFormValid || isSubmitting || supabaseAuthService.getCurrentUser().isGuest,
+                }}
               >
                 {isSubmitting ? (
                   <View style={styles.submittingContainer}>

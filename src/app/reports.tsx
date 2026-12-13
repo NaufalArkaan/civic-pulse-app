@@ -451,6 +451,8 @@ export default function ReportsScreen() {
               style={styles.sortPill}
               onPress={() => setIsFilterSheetVisible(true)}
               activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`Urutan aktif: ${SORT_LABELS[sortBy]}`}
             >
               <CivicIcon name="sort" size={12} color={THEME.colors.primary} strokeWidth={1.8} />
               <Text style={styles.sortPillText}>{SORT_LABELS[sortBy]}</Text>
