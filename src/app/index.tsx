@@ -47,10 +47,7 @@ import { buildHazardZonesFromReports, convertReportToHazardZone } from "../utils
 import { getReportPhotoUri, DISASTER_CATEGORY_PHOTOS } from "../utils/reportMedia";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { supabaseAuthService } from "../services/supabase/supabaseAuthService";
-import {
-  geofenceConfigService,
-  GeofenceConfigSnapshot,
-} from "../services/geofence/geofenceConfigService";
+import { useGeofenceStore } from "../stores/useGeofenceStore";
 
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
@@ -63,16 +60,10 @@ export default function MapScreen() {
   const mapRef = useRef<MapView>(null);
   const { centeredContainerStyle } = useResponsiveLayout();
 
-  // Sinkronisasi konfigurasi zona aktif/nonaktif dari Panel Admin
-  const [geofenceConfig, setGeofenceConfig] = useState<GeofenceConfigSnapshot>(() =>
-    geofenceConfigService.getSnapshot()
-  );
-
-  useEffect(() => {
-    return geofenceConfigService.subscribe((snap) => {
-      setGeofenceConfig(snap);
-    });
-  }, []);
+  // Sinkronisasi konfigurasi zona aktif/nonaktif dari Panel Admin (Zustand Store)
+  const disabledZoneIds = useGeofenceStore((s) => s.disabledZoneIds);
+  const isGlobalLayerVisible = useGeofenceStore((s) => s.isGlobalLayerVisible);
+  const setGlobalLayerVisible = useGeofenceStore((s) => s.setGlobalLayerVisible);
 
   // Laporan yang sedang dipilih pada peta
   const [selectedReport, setSelectedReport] = useState<CivicReport | null>(null);
@@ -114,12 +105,12 @@ export default function MapScreen() {
   // Menggabungkan zona rawan referensi statis Malang Raya dengan zona geofencing dinamis dari laporan bencana warga
   // lalu menyaring zona yang dinonaktifkan oleh Admin
   const combinedHazardZones = useMemo(() => {
-    const disabledSet = new Set(geofenceConfig.disabledZoneIds);
+    const disabledSet = new Set(disabledZoneIds);
     const dynamicZones = buildHazardZonesFromReports(mapReports);
     return [...MALANG_DISASTER_ZONES, ...dynamicZones].filter(
       (z) => !disabledSet.has(z.id)
     );
-  }, [mapReports, geofenceConfig.disabledZoneIds]);
+  }, [mapReports, disabledZoneIds]);
 
   const handleCreateReport = useCallback(
     async (newReport: Omit<Report, "id" | "createdAt" | "updatedAt">) => {
@@ -335,7 +326,7 @@ export default function MapScreen() {
         {/* Layer Lingkaran Geofencing Area Rawan Bencana (SDG 11) */}
         <GeofenceOverlay
           zones={disasterZones}
-          visible={isGeofenceLayerVisible && geofenceConfig.isGlobalLayerVisible}
+          visible={isGeofenceLayerVisible && isGlobalLayerVisible}
           onSelectZone={(zone) => setSelectedHazardZone(zone)}
         />
       </CivicMap>
@@ -359,10 +350,10 @@ export default function MapScreen() {
           onRecenter={handleRecenter}
           isRecenterDisabled={!userLocation && locationStatus === "loading"}
           onOpenSettings={handleOpenSettings}
-          isGeofenceVisible={isGeofenceLayerVisible && geofenceConfig.isGlobalLayerVisible}
+          isGeofenceVisible={isGeofenceLayerVisible && isGlobalLayerVisible}
           onToggleGeofence={() => {
-            if (!geofenceConfig.isGlobalLayerVisible) {
-              geofenceConfigService.setGlobalLayerVisible(true);
+            if (!isGlobalLayerVisible) {
+              setGlobalLayerVisible(true);
             } else {
               toggleGeofenceLayer();
             }
@@ -465,8 +456,8 @@ export default function MapScreen() {
             <TouchableOpacity
               style={styles.settingsRow}
               onPress={() => {
-                if (!geofenceConfig.isGlobalLayerVisible) {
-                  geofenceConfigService.setGlobalLayerVisible(true);
+                if (!isGlobalLayerVisible) {
+                  setGlobalLayerVisible(true);
                 } else {
                   toggleGeofenceLayer();
                 }
@@ -481,7 +472,7 @@ export default function MapScreen() {
                 style={[
                   styles.settingsPillBadge,
                   isGeofenceLayerVisible &&
-                    geofenceConfig.isGlobalLayerVisible &&
+                    isGlobalLayerVisible &&
                     styles.settingsPillBadgeActive,
                 ]}
               >
@@ -489,11 +480,11 @@ export default function MapScreen() {
                   style={[
                     styles.settingsPillBadgeText,
                     isGeofenceLayerVisible &&
-                      geofenceConfig.isGlobalLayerVisible &&
+                      isGlobalLayerVisible &&
                       styles.settingsPillBadgeTextActive,
                   ]}
                 >
-                  {isGeofenceLayerVisible && geofenceConfig.isGlobalLayerVisible ? "Aktif" : "Nonaktif"}
+                  {isGeofenceLayerVisible && isGlobalLayerVisible ? "Aktif" : "Nonaktif"}
                 </Text>
               </View>
             </TouchableOpacity>

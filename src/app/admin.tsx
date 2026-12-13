@@ -28,10 +28,7 @@ import { CivicImage, FeedbackToast, FloatingNavBar } from "../components/common"
 import { AuthModal } from "../components/auth/AuthModal";
 import { MALANG_DISASTER_ZONES } from "../constants/disasterZones";
 import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
-import {
-  geofenceConfigService,
-  GeofenceConfigSnapshot,
-} from "../services/geofence/geofenceConfigService";
+import { useGeofenceStore } from "../stores/useGeofenceStore";
 import { reportRealtimeService } from "../services/reports/reportRealtimeService";
 import { reportRepository } from "../services/reports/reportRepository";
 import { reportSearchService } from "../services/reports/reportSearchService";
@@ -133,10 +130,12 @@ export default function AdminScreen() {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("submitted");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  // State konfigurasi zona geofencing aktif/nonaktif
-  const [geofenceConfig, setGeofenceConfig] = useState<GeofenceConfigSnapshot>(() =>
-    geofenceConfigService.getSnapshot()
-  );
+  // State konfigurasi zona geofencing aktif/nonaktif (Zustand Store terpusat)
+  const disabledZoneIds = useGeofenceStore((s) => s.disabledZoneIds);
+  const isGlobalLayerVisible = useGeofenceStore((s) => s.isGlobalLayerVisible);
+  const setZoneEnabled = useGeofenceStore((s) => s.setZoneEnabled);
+  const setGlobalLayerVisible = useGeofenceStore((s) => s.setGlobalLayerVisible);
+  const enableAllZones = useGeofenceStore((s) => s.enableAllZones);
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -152,18 +151,14 @@ export default function AdminScreen() {
 
   const isAdmin = !authUser.isGuest && isAdminRole(authUser.role);
 
-  // Berlangganan status autentikasi & konfigurasi geofence
+  // Berlangganan status autentikasi
   useEffect(() => {
     void supabaseAuthService.init();
     const unsubAuth = supabaseAuthService.onAuthStateChange((u) => {
       setAuthUser(u);
     });
-    const unsubGeo = geofenceConfigService.subscribe((snap) => {
-      setGeofenceConfig(snap);
-    });
     return () => {
       unsubAuth();
-      unsubGeo();
     };
   }, []);
 
@@ -239,8 +234,8 @@ export default function AdminScreen() {
   }, [allReports]);
 
   const disabledZoneSet = useMemo(
-    () => new Set(geofenceConfig.disabledZoneIds),
-    [geofenceConfig.disabledZoneIds]
+    () => new Set(disabledZoneIds),
+    [disabledZoneIds]
   );
 
   const activeZonesCount = useMemo(() => {
@@ -706,7 +701,7 @@ export default function AdminScreen() {
               <Switch
                 value={isEnabled}
                 onValueChange={(val) => {
-                  geofenceConfigService.setZoneEnabled(zone.id, val);
+                  setZoneEnabled(zone.id, val);
                   showToast(
                     val
                       ? `Zona "${zone.name}" diaktifkan di peta.`
@@ -738,7 +733,7 @@ export default function AdminScreen() {
         </View>
       );
     },
-    [disabledZoneSet, handleFocusOnMap, showToast]
+    [disabledZoneSet, handleFocusOnMap, showToast, setZoneEnabled]
   );
 
   // Guard: Tampilan khusus jika non-Admin membuka /admin
@@ -1092,9 +1087,9 @@ export default function AdminScreen() {
                 </Text>
               </View>
               <Switch
-                value={geofenceConfig.isGlobalLayerVisible}
+                value={isGlobalLayerVisible}
                 onValueChange={(val) => {
-                  geofenceConfigService.setGlobalLayerVisible(val);
+                  setGlobalLayerVisible(val);
                   showToast(
                     val
                       ? "Lapisan geofencing diaktifkan di peta."
@@ -1103,21 +1098,21 @@ export default function AdminScreen() {
                   );
                 }}
                 trackColor={{ false: "#CBD5E1", true: "#93C5FD" }}
-                thumbColor={geofenceConfig.isGlobalLayerVisible ? "#2563EB" : "#F8FAFC"}
+                thumbColor={isGlobalLayerVisible ? "#2563EB" : "#F8FAFC"}
               />
             </View>
 
-            {geofenceConfig.disabledZoneIds.length > 0 && (
+            {disabledZoneIds.length > 0 && (
               <TouchableOpacity
                 style={styles.enableAllBtn}
                 onPress={() => {
-                  geofenceConfigService.enableAllZones();
+                  enableAllZones();
                   showToast("Seluruh zona bahaya telah diaktifkan kembali.", "success");
                 }}
                 activeOpacity={0.8}
               >
                 <Text style={styles.enableAllBtnText}>
-                  ↻ Aktifkan Kembali Semua Zona ({geofenceConfig.disabledZoneIds.length} Nonaktif)
+                  ↻ Aktifkan Kembali Semua Zona ({disabledZoneIds.length} Nonaktif)
                 </Text>
               </TouchableOpacity>
             )}

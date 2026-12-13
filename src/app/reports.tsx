@@ -34,6 +34,7 @@ import { useResponsiveLayout } from "../hooks/useResponsiveLayout";
 import { LAYOUT_CONSTRAINTS } from "../constants/breakpoints";
 import { supabaseAuthService, AuthUser } from "../services/supabase/supabaseAuthService";
 import { isAdminRole } from "../utils/adminAuth";
+import { useReportFilterStore } from "../stores/useReportFilterStore";
 import {
   getReportPhotoUri,
   isReportUsingVaultMedia,
@@ -104,12 +105,15 @@ export default function ReportsScreen() {
   const [isDocReaderVisible, setIsDocReaderVisible] = useState<boolean>(true);
   const [isExportingDoc, setIsExportingDoc] = useState<boolean>(false);
 
-  // State pembuatan laporan, lingkup tab, filter bottom sheet, dan pengurutan
+  // State pembuatan laporan, lingkup tab, filter bottom sheet, dan pengurutan (Zustand Store)
   const [isCreateModalVisible, setIsCreateModalVisible] = useState<boolean>(
     Boolean(params?.createWithVaultUri)
   );
-  const [scopeFilter, setScopeFilter] = useState<"all" | "my">("all");
-  const [sortBy, setSortBy] = useState<ReportSortOption>("newest");
+  const scopeFilter = useReportFilterStore((s) => s.scopeFilter);
+  const setScopeFilter = useReportFilterStore((s) => s.setScopeFilter);
+  const sortBy = useReportFilterStore((s) => s.sortBy);
+  const setSortBy = useReportFilterStore((s) => s.setSortBy);
+  const resetStoreFilters = useReportFilterStore((s) => s.resetFilters);
   const [isFilterSheetVisible, setIsFilterSheetVisible] = useState<boolean>(false);
 
   // Status autentikasi reaktif (RBAC)
@@ -258,7 +262,7 @@ export default function ReportsScreen() {
       }
       setScopeFilter(nextScope);
     },
-    [router]
+    [router, setScopeFilter]
   );
 
   const handleOpenDetailDoc = useCallback(async () => {
@@ -283,10 +287,10 @@ export default function ReportsScreen() {
     setSearchQuery("");
     setCategoryFilter("all");
     setStatusFilter("all");
-    setSortBy("newest");
+    resetStoreFilters();
     setToastType("info");
     setToastMessage("Filter laporan telah direset");
-  }, [setSearchQuery, setCategoryFilter, setStatusFilter]);
+  }, [setSearchQuery, setCategoryFilter, setStatusFilter, resetStoreFilters]);
 
   const handleApplySheetFilters = useCallback(
     (filters: {
@@ -298,7 +302,7 @@ export default function ReportsScreen() {
       setStatusFilter(filters.status);
       setSortBy(filters.sortBy);
     },
-    [setCategoryFilter, setStatusFilter]
+    [setCategoryFilter, setStatusFilter, setSortBy]
   );
 
   const handleUpdateStatus = useCallback(
