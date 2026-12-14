@@ -62,6 +62,28 @@ jest.mock("expo-image", () => ({
   },
 }));
 
+jest.mock("react-native-webview", () => ({
+  WebView: mockReact.forwardRef<
+    mockReact.ComponentRef<typeof mockRN.View>,
+    Record<string, unknown>
+  >(function MockWebView(props, ref) {
+    return mockReact.createElement(mockRN.View, { ...props, ref });
+  }),
+}));
+
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: {
+    expoConfig: { extra: { hasGoogleMapsApiKey: false } },
+    executionEnvironment: "storeClient",
+  },
+  ExecutionEnvironment: {
+    Bare: "bare",
+    Standalone: "standalone",
+    StoreClient: "storeClient",
+  },
+}));
+
 jest.mock("expo-location", () => ({
   Accuracy: { Balanced: 3, High: 4, Low: 2 },
   requestForegroundPermissionsAsync: jest.fn(async () => ({ status: "granted" })),

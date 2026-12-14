@@ -25,6 +25,9 @@ export type CivicMapProps = {
   mapRef: React.RefObject<any>;
   trackingMode?: TrackingMode;
   accuracy?: number | null;
+  hazardZones?: DisasterHazardZone[];
+  isGeofenceVisible?: boolean;
+  onSelectHazardZone?: (zone: DisasterHazardZone) => void;
   children?: React.ReactNode;
 };
 

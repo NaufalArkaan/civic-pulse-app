@@ -11,6 +11,7 @@
       "icon": "./assets/expo.icon"
     },
     "android": {
+      "package": "com.civicpulse.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -43,14 +44,36 @@
           "locationWhenInUsePermission": "Civic Pulse membutuhkan izin lokasi foreground untuk mendeteksi posisi Anda terhadap laporan infrastruktur sekitar."
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Civic Pulse membutuhkan akses galeri untuk memilih foto bukti laporan.",
+          "cameraPermission": "Civic Pulse membutuhkan akses kamera untuk mengambil foto bukti laporan secara langsung.",
+          "microphonePermission": false
+        }
+      ],
       "expo-secure-store",
       "expo-sqlite",
       "expo-background-task",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "b300ba3e-34de-403c-ac16-a18bccd92561"
+      }
+    },
+    "owner": "roby7"
   }
 }

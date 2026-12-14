@@ -1,4 +1,5 @@
 export * from "./CivicMap";
+export * from "./OsmFallbackMap";
 export * from "./UserLocationMarker";
 export * from "./ReportMarker";
 export * from "./SelectedReportCard";

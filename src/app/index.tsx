@@ -322,6 +322,9 @@ export default function MapScreen() {
         selectedReportId={selectedReport?.id ?? null}
         onSelectReport={handleSelectReport}
         onMapPress={handleMapPress}
+        hazardZones={disasterZones}
+        isGeofenceVisible={isGeofenceLayerVisible && isGlobalLayerVisible}
+        onSelectHazardZone={(zone) => setSelectedHazardZone(zone)}
       >
         {/* Layer Lingkaran Geofencing Area Rawan Bencana (SDG 11) */}
         <GeofenceOverlay

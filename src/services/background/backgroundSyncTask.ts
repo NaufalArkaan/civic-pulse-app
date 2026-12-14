@@ -22,27 +22,31 @@ import { syncEngine } from "../sync/syncEngine";
 
 export const BACKGROUND_SYNC_TASK_NAME = "CIVIC_PULSE_BACKGROUND_SYNC";
 
-// WAJIB: Didefinisikan di top-level scope (bukan di dalam lifecycle component)
-TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
-  const startTime = Date.now();
-  console.log(`[BackgroundSync] Opportunistic task started at ${new Date(startTime).toISOString()}`);
+// WAJIB: Didefinisikan di top-level scope (dibungkus try/catch agar fail-safe saat cold launch)
+try {
+  TaskManager.defineTask(BACKGROUND_SYNC_TASK_NAME, async () => {
+    const startTime = Date.now();
+    console.log(`[BackgroundSync] Opportunistic task started at ${new Date(startTime).toISOString()}`);
 
-  try {
-    const result = await syncEngine.syncAll();
+    try {
+      const result = await syncEngine.syncAll();
 
-    console.log(
-      `[BackgroundSync] Task finished. Synced: ${result.syncedCount}, Failed: ${result.failedCount}`
-    );
+      console.log(
+        `[BackgroundSync] Task finished. Synced: ${result.syncedCount}, Failed: ${result.failedCount}`
+      );
 
-    if (result.syncedCount > 0) {
-      return BackgroundFetch.BackgroundFetchResult.NewData;
+      if (result.syncedCount > 0) {
+        return BackgroundFetch.BackgroundFetchResult.NewData;
+      }
+      return BackgroundFetch.BackgroundFetchResult.NoData;
+    } catch (error) {
+      console.warn("[BackgroundSync] Execution error in background task:", error);
+      return BackgroundFetch.BackgroundFetchResult.Failed;
     }
-    return BackgroundFetch.BackgroundFetchResult.NoData;
-  } catch (error) {
-    console.warn("[BackgroundSync] Execution error in background task:", error);
-    return BackgroundFetch.BackgroundFetchResult.Failed;
-  }
-});
+  });
+} catch (error) {
+  console.warn("[BackgroundSync] Failed to define top-level background task:", error);
+}
 
 export type BackgroundSyncRegistrationStatus = {
   isDefined: boolean;
