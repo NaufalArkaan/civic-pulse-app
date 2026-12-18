@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "civic-pulse-app",
+    "name": "Civic Pulse",
     "slug": "civic-pulse-app",
     "version": "1.0.0",
     "orientation": "default",
@@ -13,10 +13,8 @@
     "android": {
       "package": "com.civicpulse.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -70,10 +68,11 @@
           "web": true
         }
       },
+      "hasGoogleMapsApiKey": false,
       "eas": {
-        "projectId": "b300ba3e-34de-403c-ac16-a18bccd92561"
+        "projectId": "6d7e0cb1-3e2c-478a-834a-ccf77780f04a"
       }
     },
-    "owner": "roby7"
+    "owner": "naufalarkaan"
   }
 }
