@@ -17,7 +17,7 @@
  */
 
 import * as TaskManager from "expo-task-manager";
-import * as BackgroundFetch from "expo-background-fetch";
+import * as BackgroundTask from "expo-background-task";
 import { syncEngine } from "../sync/syncEngine";
 
 export const BACKGROUND_SYNC_TASK_NAME = "CIVIC_PULSE_BACKGROUND_SYNC";
@@ -35,13 +35,10 @@ try {
         `[BackgroundSync] Task finished. Synced: ${result.syncedCount}, Failed: ${result.failedCount}`
       );
 
-      if (result.syncedCount > 0) {
-        return BackgroundFetch.BackgroundFetchResult.NewData;
-      }
-      return BackgroundFetch.BackgroundFetchResult.NoData;
+      return BackgroundTask.BackgroundTaskResult.Success;
     } catch (error) {
       console.warn("[BackgroundSync] Execution error in background task:", error);
-      return BackgroundFetch.BackgroundFetchResult.Failed;
+      return BackgroundTask.BackgroundTaskResult.Failed;
     }
   });
 } catch (error) {
@@ -51,12 +48,12 @@ try {
 export type BackgroundSyncRegistrationStatus = {
   isDefined: boolean;
   isRegistered: boolean;
-  status: BackgroundFetch.BackgroundFetchStatus;
+  status: BackgroundTask.BackgroundTaskStatus;
   statusDescription: string;
 };
 
 /**
- * Mendaftarkan background task ke sistem operasi secara aman.
+ * Mendaftarkan background task ke sistem operasi secara aman (expo-background-task / WorkManager).
  */
 export async function registerBackgroundSyncAsync(): Promise<boolean> {
   try {
@@ -77,10 +74,8 @@ export async function registerBackgroundSyncAsync(): Promise<boolean> {
       return true;
     }
 
-    await BackgroundFetch.registerTaskAsync(BACKGROUND_SYNC_TASK_NAME, {
-      minimumInterval: 15 * 60, // 15 menit (standar minimum Android WorkManager)
-      stopOnTerminate: false,   // Berusaha melanjutkan setelah app terminate jika OS mengizinkan
-      startOnBoot: true,        // Minta trigger setelah perangkat reboot
+    await BackgroundTask.registerTaskAsync(BACKGROUND_SYNC_TASK_NAME, {
+      minimumInterval: 15, // 15 menit (satuan menit pada expo-background-task / Android WorkManager)
     });
 
     return true;
@@ -97,7 +92,7 @@ export async function unregisterBackgroundSyncAsync(): Promise<boolean> {
   try {
     const isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_SYNC_TASK_NAME);
     if (isRegistered) {
-      await BackgroundFetch.unregisterTaskAsync(BACKGROUND_SYNC_TASK_NAME);
+      await BackgroundTask.unregisterTaskAsync(BACKGROUND_SYNC_TASK_NAME);
     }
     return true;
   } catch (error) {
@@ -107,32 +102,26 @@ export async function unregisterBackgroundSyncAsync(): Promise<boolean> {
 }
 
 /**
- * Mengecek status ketersediaan background fetch pada perangkat.
+ * Mengecek status ketersediaan background task pada perangkat.
  */
 export async function getBackgroundSyncStatusAsync(): Promise<BackgroundSyncRegistrationStatus> {
   const isDefined = TaskManager.isTaskDefined(BACKGROUND_SYNC_TASK_NAME);
   let isRegistered = false;
-  let status = BackgroundFetch.BackgroundFetchStatus.Denied;
+  let status = BackgroundTask.BackgroundTaskStatus.Restricted;
 
   try {
     isRegistered = await TaskManager.isTaskRegisteredAsync(BACKGROUND_SYNC_TASK_NAME);
-    const fetchedStatus = await BackgroundFetch.getStatusAsync();
-    if (fetchedStatus !== null) {
-      status = fetchedStatus;
-    }
+    status = await BackgroundTask.getStatusAsync();
   } catch {
-    // Fallback untuk environment tanpa native background fetch
+    // Fallback untuk environment tanpa native background task
   }
 
   let statusDescription = "Available";
   switch (status) {
-    case BackgroundFetch.BackgroundFetchStatus.Restricted:
-      statusDescription = "Restricted (e.g. Parental controls or battery saver)";
+    case BackgroundTask.BackgroundTaskStatus.Restricted:
+      statusDescription = "Restricted (e.g. Parental controls, Expo Go, or battery saver)";
       break;
-    case BackgroundFetch.BackgroundFetchStatus.Denied:
-      statusDescription = "Denied by user / OS";
-      break;
-    case BackgroundFetch.BackgroundFetchStatus.Available:
+    case BackgroundTask.BackgroundTaskStatus.Available:
       statusDescription = "Available for background scheduling";
       break;
   }

@@ -29,7 +29,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   Easing,
   ReduceMotion,
-  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -185,29 +184,23 @@ export const CivicSplashScreen = memo(function CivicSplashScreen({
   }, [onFadeOutComplete]);
 
   // Transisi fade-out halus menuju halaman utama setelah inisialisasi selesai
+  // Menggunakan timer JS setelah durasi withTiming selesai agar aman dari
+  // bentrok worklet runOnJS pada Reanimated 4 + React Compiler di build release.
   useEffect(() => {
     if (!isReady) return;
 
-    const fallbackTimer = setTimeout(() => {
+    const completeTimer = setTimeout(() => {
       completeFadeOutOnce();
-    }, 520);
+    }, 400);
 
-    containerOpacity.value = withTiming(
-      0,
-      {
-        duration: 380,
-        easing: Easing.out(Easing.quad),
-        reduceMotion: ReduceMotion.System,
-      },
-      (finished) => {
-        if (finished) {
-          runOnJS(completeFadeOutOnce)();
-        }
-      }
-    );
+    containerOpacity.value = withTiming(0, {
+      duration: 380,
+      easing: Easing.out(Easing.quad),
+      reduceMotion: ReduceMotion.System,
+    });
 
     return () => {
-      clearTimeout(fallbackTimer);
+      clearTimeout(completeTimer);
     };
   }, [completeFadeOutOnce, containerOpacity, isReady]);
 

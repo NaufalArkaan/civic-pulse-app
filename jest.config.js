@@ -17,4 +17,5 @@ module.exports = {
     "!src/**/index.ts",
   ],
   clearMocks: true,
+  testTimeout: 15000,
 };

@@ -18,12 +18,38 @@ module.exports = ({ config }) => {
   const hasMapsPlugin = existingPlugins.some((plugin) =>
     Array.isArray(plugin) ? plugin[0] === "react-native-maps" : plugin === "react-native-maps"
   );
+  const hasBuildPropertiesPlugin = existingPlugins.some((plugin) =>
+    Array.isArray(plugin)
+      ? plugin[0] === "expo-build-properties"
+      : plugin === "expo-build-properties"
+  );
 
   if (googleMapsApiKey && !hasMapsPlugin) {
     existingPlugins.push([
       "react-native-maps",
       {
         androidGoogleMapsApiKey: googleMapsApiKey,
+      },
+    ]);
+  }
+
+  if (!hasBuildPropertiesPlugin) {
+    existingPlugins.push([
+      "expo-build-properties",
+      {
+        android: {
+          // Nonaktifkan R8 minification pada build release/preview agar mencegah
+          // startup crash akibat penghapusan constructor refleksi di Expo SDK 58 / AGP 9
+          // (seperti androidx.work.impl.WorkDatabase_Impl pada expo-background-task).
+          enableMinifyInReleaseBuilds: false,
+          enableShrinkResourcesInReleaseBuilds: false,
+          extraProguardRules: [
+            "# Keep Room & WorkManager reflective constructors for Expo SDK 58 / AGP 9",
+            "-keep public class * extends androidx.room.RoomDatabase { public <init>(); }",
+            "-keep public class androidx.work.impl.WorkDatabase_Impl { public <init>(); }",
+            "-keep public class * extends androidx.work.InputMerger { public <init>(); }",
+          ].join("\n"),
+        },
       },
     ]);
   }

@@ -129,13 +129,11 @@ export default function RootLayout() {
     <AppErrorBoundary>
       <SafeAreaProvider>
         <View style={styles.rootContainer}>
-          {isAppInitialized && (
-            <Stack
-              screenOptions={{
-                headerShown: false,
-              }}
-            />
-          )}
+          <Stack
+            screenOptions={{
+              headerShown: false,
+            }}
+          />
 
           {isSplashVisible && (
             <CivicSplashScreen
