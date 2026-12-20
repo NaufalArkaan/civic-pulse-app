@@ -1,210 +1,320 @@
-# Civic Pulse (SDG 11) - Milestone 1: Modul LBS & Interactive Mapping Engine
+<div align="center">
 
-Civic Pulse adalah aplikasi mobile berbasis React Native & Expo untuk pelaporan kerusakan infrastruktur publik dan mitigasi bencana komunitas dalam kerangka **SDG 11 (Sustainable Cities and Communities)**.
+<img src="./assets/images/splash-logo.png" alt="Civic Pulse Logo" width="120" height="120" />
 
-Dokumen ini merangkum arsitektur, pembagian peran, dan panduan pengujian untuk **Milestone 1 (Pertemuan 9)**.
+# Civic Pulse
+
+**Aplikasi Mobile Pelaporan Infrastruktur Publik & Mitigasi Bencana Komunitas (SDG 11)**
+
+[![Expo SDK](https://img.shields.io/badge/Expo_SDK-58.1-000020?style=flat-square&logo=expo&logoColor=white)](https://expo.dev)
+[![React Native](https://img.shields.io/badge/React_Native-0.88-61DAFB?style=flat-square&logo=react&logoColor=black)](https://reactnative.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
+[![Supabase](https://img.shields.io/badge/Backend-Supabase-3ECF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com)
+[![Tests](https://img.shields.io/badge/Tests-131%2F131_PASS-16A34A?style=flat-square&logo=jest&logoColor=white)](#-pengujian-terautomasi--quality-gate)
+[![Release APK](https://img.shields.io/badge/Android_APK-v1.0.0-2563EB?style=flat-square&logo=android&logoColor=white)](https://github.com/NaufalArkaan/civic-pulse-app/releases/tag/v1.0.0)
+
+*Pelaporan Cepat, Tanggap Bersama untuk Lingkungan yang Lebih Aman — Universitas Muhammadiyah Malang (Pemrograman Mobile)*
+
+[Unduh APK Android (v1.0.0)](https://github.com/NaufalArkaan/civic-pulse-app/releases/tag/v1.0.0) • [Arsitektur Sistem](#-arsitektur-sistem) • [Panduan Instalasi](#-panduan-instalasi--konfigurasi) • [Menjalankan Proyek](#-langkah-menjalankan-proyek) • [Pengujian](#-pengujian-terautomasi--quality-gate)
+
+</div>
 
 ---
 
-## 1. Arsitektur & Separation of Concerns
+## 📋 Daftar Isi
 
-Modul LBS dirancang dengan pemisahan tanggung jawab yang modular dan *loosely-coupled*:
+1. [Tentang Proyek & Fitur Utama](#-tentang-proyek--fitur-utama)
+2. [Arsitektur Sistem](#-arsitektur-sistem)
+3. [Struktur Direktori](#-struktur-direktori)
+4. [Tech Stack](#-tech-stack)
+5. [Panduan Instalasi & Konfigurasi](#-panduan-instalasi--konfigurasi)
+6. [Langkah Menjalankan Proyek](#-langkah-menjalankan-proyek)
+7. [Pengujian Terautomasi & Quality Gate](#-pengujian-terautomasi--quality-gate)
+8. [Build Standalone APK (Expo EAS) & Rilis](#-build-standalone-apk-expo-eas--rilis)
+9. [Protokol Keamanan & Privasi](#-protokol-keamanan--privasi)
+10. [Tim Pengembang & Riwayat Milestone](#-tim-pengembang--riwayat-milestone)
+
+---
+
+## 🌟 Tentang Proyek & Fitur Utama
+
+**Civic Pulse** adalah aplikasi mobile lintas platform berbasis **React Native + Expo (TypeScript)** yang dirancang untuk mendukung **SDG 11 (*Sustainable Cities and Communities*)**. Aplikasi ini menghubungkan warga dan petugas/admin untuk melaporkan kerusakan infrastruktur dan kejadian bencana secara *real-time*, *offline-first*, dan tervalidasi secara spasial.
+
+### Fitur Unggulan
+- **🗺️ Peta Interaktif LBS & Geofencing Dinamis:**
+  - Pelacakan lokasi *foreground* dengan interval adaptif hemat baterai (`5m` Presisi Tinggi, `20m` Seimbang, `50m` Hemat Daya) dan kalkulasi jarak *Haversine*.
+  - Zona radius bahaya geofencing otomatis dari laporan bencana warga + zona rawan referensi Malang Raya, lengkap dengan peringatan otomatis (*breach alert*), protokol mitigasi, dan kontak darurat.
+  - Mekanisme *standalone fallback*: menggunakan `react-native-maps` (Google Maps / Apple Maps) saat API key tersedia dan otomatis beralih ke **OpenStreetMap + Leaflet (`OsmFallbackMap`)** pada APK Android tanpa Google Maps API key agar bebas crash.
+- **⚡ Feed Laporan Real-Time & Offline-First:**
+  - Pipeline pencarian dan penyaringan reaktif berbasis **RxJS** (`debounceTime(300ms)`, `distinctUntilChanged`, `switchMap`).
+  - Sinkronisasi dua arah dengan **Supabase Realtime** serta arsitektur **Offline-First** menggunakan cache **SQLite** dan antrean **Outbox** idempoten yang otomatis tersinkronisasi kembali saat jaringan pulih (*NetInfo* + *background task*).
+- **📷 Bukti Foto & Watermark GPS Otomatis:**
+  - Pengambilan foto bukti langsung dari kamera atau galeri dengan *Just-In-Time (JIT) Runtime Permissions*, penyematan metadata koordinat GPS + stempel waktu, serta unggah aman ke **Supabase Storage**.
+- **🔐 Document Vault & Penyimpanan 3-Lapis:**
+  - Isolasi dokumen bukti per akun di sandbox privat perangkat (`expo-file-system`), penyimpanan token & kredensial terenkripsi di Hardware Keystore/Keychain (`expo-secure-store`), dan pembatasan mode *Read-Only* bagi warga tamu belum terverifikasi.
+- **🛡️ Sistem RBAC & Panel Komando Admin:**
+  - Pemisahan hak akses tegas antara **Warga Tamu (Read-Only)**, **Warga Terverifikasi**, dan **Admin**.
+  - Dashboard Admin dilengkapi ringkasan KPI *real-time*, antrean moderasi & verifikasi cepat, perubahan tingkat urgensi (*severity override*), kontrol visibilitas zona geofencing, serta penghapusan permanen (*hard delete*) laporan palsu yang diamankan kebijakan **PostgreSQL RLS**.
+- **✨ Antarmuka Responsif & Mikro-Animasi:**
+  - Tata letak adaptif untuk ponsel kompak, layar besar, tablet, maupun orientasi *landscape* dengan animasi native *thread* (`react-native-reanimated` 4.x).
+
+---
+
+## 🏗️ Arsitektur Sistem
+
+Civic Pulse menerapkan arsitektur berlapis (*Separation of Concerns*) yang memisahkan lapisan presentasi, manajemen state reaktif, layanan domain, penyimpanan lokal 3-lapis, serta integrasi cloud Supabase.
+
+```mermaid
+flowchart TB
+    subgraph UI["Presentation Layer (Expo Router & React Native)"]
+        Screens["Screens: Peta (index), Laporan (reports), Dokumen (vault), Profil (profile), Admin (admin)"]
+        Components["Modular UI: CivicMap / OsmFallbackMap, GeofenceOverlay, ReportList, VaultFileList, AuthModal"]
+    end
+
+    subgraph State["State & Reactive Pipeline"]
+        Zustand["Zustand Stores (useGeofenceStore, useReportFilterStore)"]
+        RxJS["RxJS Search & Filter Pipeline (debounceTime 300ms + switchMap)"]
+        Hooks["Custom Hooks (useLocationTracking, useGeofencing, useDocumentVault, useRuntimePermissions)"]
+    end
+
+    subgraph Domain["Domain Services & Security Layer"]
+        Repo["ReportRepository & SyncEngine (Idempotent Outbox + Exponential Backoff)"]
+        Auth["SupabaseAuthService (Guest, Citizen, Admin RBAC)"]
+        Guards["Security & Spatial Utils (Haversine, Geofence, FileValidation, Watermark, ErrorTaxonomy)"]
+    end
+
+    subgraph Local["3-Tier Local Storage (On-Device)"]
+        SecureStore["expo-secure-store (JWT Session & Kredensial Terenkripsi)"]
+        SQLite["expo-sqlite (cached_reports, outbox_operations, local_users)"]
+        SandboxFS["expo-file-system (Scoped Document Vault Privat)"]
+    end
+
+    subgraph Cloud["Cloud Backend & Device Hardware"]
+        Supabase["Supabase (GoTrue Auth, PostgreSQL + RLS, Realtime, Storage Bucket)"]
+        Hardware["Device Sensors (expo-location GPS, Camera/Picker, NetInfo, BackgroundTask)"]
+    end
+
+    Screens --> Components
+    Screens --> Zustand
+    Screens --> RxJS
+    Screens --> Hooks
+    RxJS --> Repo
+    Hooks --> Hardware
+    Hooks --> Guards
+    Repo --> Auth
+    Repo --> SQLite
+    Repo --> Supabase
+    Auth --> SecureStore
+    Auth --> Supabase
+    Components --> SandboxFS
+```
+
+### Matriks Penyimpanan 3-Lapis (*Offline-First*)
+
+| Lapisan | Teknologi | Data yang Disimpan | Jaminan Keamanan |
+| :--- | :--- | :--- | :--- |
+| **Tier 1 — Kredensial** | `expo-secure-store` | Access/refresh token sesi Supabase, data identitas sensitif | Hardware-backed **Android Keystore / iOS Keychain**, batas payload ≤ 2 KB, bebas log konsol |
+| **Tier 2 — Berkas Privat** | `expo-file-system` | Foto bukti laporan & dokumen mitigasi per akun (`documentDirectory`) | Terisolasi dalam sandbox OS (*Scoped Storage*), sanitasi *path traversal* & whitelist ekstensi |
+| **Tier 3 — Data Terstruktur** | `expo-sqlite` | Cache laporan offline (`cached_reports`), antrean `outbox_operations` | Rekonsiliasi konflik otomatis, kunci idempotensi UUID v4, pembersihan data sensitif dari payload |
+
+---
+
+## 📁 Struktur Direktori
 
 ```text
-src/
-├── app/                        # Expo Router Pages
-│   ├── _layout.tsx             # Root layout & Stack navigator
-│   └── index.tsx               # MapScreen: Orkestrasi Hook & Komponen UI
-├── components/
-│   └── map/                    # Presentational Components (UI Layer - Syahril)
-│       ├── CivicMap.tsx        # MapView wrapper & fallback region
-│       ├── UserLocationMarker.tsx # Custom pulse marker posisi pengguna
-│       ├── ReportMarker.tsx    # Marker laporan berdasarkan kategori & severity
-│       ├── SelectedReportCard.tsx # Bottom card detail & display jarak Haversine
-│       ├── MapControls.tsx     # Selektor mode adaptif & tombol 'Lokasi Saya'
-│       └── LocationStatusBanner.tsx # Status bar informatif & penanganan error
-├── constants/
-│   ├── map.ts                  # Konfigurasi zoom & Fallback Region (Malang/UMM)
-│   ├── sampleReports.ts        # Mock data berlabel "Data Simulasi"
-│   └── tracking.ts             # Adaptive distanceInterval (low: 50m, balanced: 20m, high: 5m)
-├── hooks/
-│   └── useLocationTracking.ts  # Hardware LBS Hook (Foreground watcher, cleanup, error)
-├── types/
-│   ├── location.ts             # Coordinate, TrackingMode, LocationStatus
-│   ├── report.ts               # CivicReport, Category, Severity
-│   └── components.ts           # Props contract UI components
-└── utils/
-    ├── haversine.ts            # Validasi koordinat & kalkulasi jarak garis lurus
-    └── formatDistance.ts       # Formatter jarak ramah pengguna (m / km)
+civic-pulse-app/
+├── src/
+│   ├── app/                        # Halaman Expo Router (file-based routing)
+│   │   ├── _layout.tsx             # Root Stack, AppErrorBoundary, CivicSplashScreen & bootstrap
+│   │   ├── index.tsx               # Tab Peta Interaktif LBS & Geofencing
+│   │   ├── reports.tsx             # Tab Feed Laporan Reaktif (RxJS + Offline Sync)
+│   │   ├── vault.tsx               # Tab Document Vault Privat (Scoped Storage)
+│   │   ├── profile.tsx             # Tab Profil, Autentikasi Supabase & Info Akun
+│   │   └── admin.tsx               # Panel Komando Admin (KPI, Moderasi, Zona, Hard Delete)
+│   ├── components/                 # Komponen UI modular per domain
+│   │   ├── auth/                   # AuthModal (Masuk, Daftar, Lupa Sandi)
+│   │   ├── common/                 # FloatingNavBar, CivicSplashScreen, AnimatedPressable, FeedbackToast, dll.
+│   │   ├── map/                    # CivicMap, OsmFallbackMap, GeofenceOverlay, GeofenceZoneModal, MapControls
+│   │   ├── reports/                # ReportList, ReportItem, ReportCreateModal, ReportSearchBar, ReportSyncBanner
+│   │   └── vault/                  # VaultFileList, VaultFileItem, VaultFilePreviewModal, VaultJitModal
+│   ├── constants/                  # Konfigurasi peta, zona bahaya Malang Raya, theme, breakpoints
+│   ├── hooks/                      # useLocationTracking, useGeofencing, useDocumentVault, useResponsiveLayout
+│   ├── providers/                  # IRealtimeProvider, SupabaseRealtimeProvider, MockRealtimeProvider
+│   ├── services/                   # background, database (SQLite), files, geofence, network, permissions, reports, secure, supabase, sync
+│   ├── stores/                     # Zustand stores (useGeofenceStore, useReportFilterStore)
+│   ├── types/                      # Kontrak TypeScript (location, report, geofence, vault, secure, components)
+│   └── utils/                      # haversine, geofence, watermark, fileValidation, supabaseSecurity, adminAuth, errorTaxonomy, syncUtils
+├── __tests__/                      # Suite Jest (Unit Test Spatial/Utility, Zustand Stores, & 4 Alur UI Integration)
+├── scripts/                        # 13 Suite regresi Node.js lintas milestone (P9–P13)
+├── supabase/migrations/            # 6 Skrip migrasi SQL skema tabel, Storage bucket, & kebijakan RLS
+├── assets/images/                  # Ikon aplikasi (1024x1024), adaptive icon, logo & ilustrasi splash screen
+├── app.json & app.config.js        # Konfigurasi Expo, config plugins & dynamic env injection
+├── eas.json                        # Profil EAS Build (development, preview APK, production AAB)
+└── jest.config.js & jest.setup.ts  # Konfigurasi test runner & mock boundary minimal
 ```
 
 ---
 
-## 2. Kontrak API & Pembagian Peran
+## 🛠️ Tech Stack
 
-### Anggota 1: Naufal (Lead System Architect & Security Engineer)
-- **Tanggung Jawab:** Audit arsitektur, perancangan kontrak TypeScript, validasi keamanan LBS, konfigurasi adaptive interval, orkestrasi integrasi screen, serta Architect's Audit Protocol checklist.
-- **Output:** `src/types/`, `src/constants/`, arsitektur `useLocationTracking`, integrasi `src/app/index.tsx`, dokumentasi arsitektur.
-
-### Anggota 2: Syahril (Lead Frontend & Reactive UI Specialist)
-- **Tanggung Jawab:**
-  - **P9:** Komponen UI peta deklaratif, optimasi rendering Native Map (`tracksViewChanges`), memoization (`React.memo`, `useMemo`, `useCallback`), kartu detail laporan interaktif, kontrol interval, banner status, penanganan Safe Area dinamis, dan aksesibilitas (WCAG AA/AAA).
-  - **P10:** Antarmuka Document Vault deklaratif, virtualisasi daftar berkas (`FlatList`), komponen pratinjau dokumen (`VaultFilePreviewModal`), dialog edukasi privasi Just-In-Time (`VaultJitModal`), ringkasan metrik penyimpanan sandbox, masking data sensitif (NIK/Token), konfirmasi penghapusan aman, dan feedback toast sukses.
-  - **P11:** Antarmuka pencarian dan filter reaktif RxJS (`ReportSearchBar`, `ReportFilterBar`), feed laporan tervirtualisasi berbasis `FlatList` (`ReportList`, `ReportItem`), banner status jaringan dan sinkronisasi outbox ramah warga (`ReportSyncBanner`), integrasi screen feed laporan (`src/app/reports.tsx`), sinkronisasi marker peta dengan feed laporan live, serta pencegahan flicker rendering.
-- **Output:**
-  - `src/components/map/` (`CivicMap`, `ReportMarker`, `UserLocationMarker`, `SelectedReportCard`, `MapControls`, `LocationStatusBanner`).
-  - `src/components/vault/` (`VaultHeader`, `SecureStoreCard`, `VaultFileItem`, `VaultFileList`, `VaultEmptyState`, `VaultPermissionNotice`, `VaultFilePreviewModal`, `VaultJitModal`).
-  - `src/components/reports/` (`ReportSearchBar`, `ReportFilterBar`, `ReportSyncBanner`, `ReportItem`, `ReportList`).
-  - `src/app/reports.tsx` (Screen Feed Laporan Reaktif & Real-Time).
-  - `src/app/vault.tsx` (Screen Document Vault & Scoped Storage).
-
-### Anggota 3: Robi (Lead Hardware & Spatial/Network Engineer)
-- **Tanggung Jawab:**
-  - **P9:** Integrasi hardware sensor `expo-location` dan `react-native-maps`, implementasi lifecycle watcher dan cleanup, serta kalkulasi jarak Haversine.
-  - **P10:** Integrasi Scoped Storage sandbox `expo-file-system` (`documentDirectory`), operasi file privat (import, delete, missing verification, rollback atomic, orphan cleanup), validasi file (size & format), pencegahan double import, serta implementasi hook Just-In-Time Runtime Permission (`useRuntimePermissions`).
-- **Output:**
-  - `src/services/files/documentVault.ts` (Document Vault service & Scoped Storage).
-  - `src/services/permissions/permissionService.ts` (JIT Runtime Permission Orchestrator).
-  - `src/hooks/useRuntimePermissions.ts` (JIT Permission Hook).
-  - `src/hooks/useDocumentVault.ts` (Document Vault Hook & double-tap guard).
-  - `src/utils/fileValidation.ts` (Path traversal sanitizer, format allowlist, size validator).
-  - `scripts/test-p10-security.mjs` (Security, path traversal, validation, and privacy test suite).
+| Kategori | Teknologi & Versi Terverifikasi |
+| :--- | :--- |
+| **Framework & Runtime** | Expo SDK `~58.1.4`, React Native `0.88.2`, React `19.3.0` |
+| **Bahasa & Routing** | TypeScript `~6.0.3` (Strict Mode), Expo Router `~58.1.1` (`typedRoutes`, `reactCompiler`) |
+| **State & Reaktif** | Zustand `^5.1.0`, RxJS `^7.8.2` |
+| **Peta & LBS** | `expo-location ~58.0.24`, `react-native-maps 1.29.11`, `react-native-webview 14.0.1` (OSM/Leaflet Fallback) |
+| **Storage & Background** | `expo-sqlite ~58.0.19`, `expo-secure-store ~58.0.4`, `expo-file-system ~58.0.13`, `expo-background-task ~58.0.15`, `@react-native-community/netinfo 12.0.1` |
+| **Animasi & Media** | `react-native-reanimated 4.7.1`, `expo-image ~58.0.19`, `expo-image-picker ~58.0.10`, `expo-document-picker ~58.0.5` |
+| **Backend Cloud** | Supabase (GoTrue Auth, PostgreSQL + Row Level Security, Realtime, Storage) |
+| **Automated Testing** | Jest `~30.5.2`, `jest-expo ~58.0.17`, `@testing-library/react-native ^14.1.1`, Node Test Runner |
+| **Build & Distribusi** | Expo Application Services (EAS Build), `expo-build-properties ~58.0.12` |
 
 ---
 
-## 3. Protokol Keamanan & Kualitas (Mobile Security Engineering)
+## ⚙️ Panduan Instalasi & Konfigurasi
 
-1. **Foreground Permission Only:** Aplikasi hanya meminta izin `requestForegroundPermissionsAsync`. Tidak ada izin background location yang diminta.
-2. **Zero Coordinate Persistence:** Koordinat pengguna bersifat sementara (*in-memory*) dan tidak pernah disimpan ke `AsyncStorage`, `SQLite`, atau storage persisten lokal.
-3. **Graceful Fallback:** Jika izin ditolak atau GPS nonaktif, `MapView` tetap dapat dibuka dengan wilayah demonstrasi aman (`DEFAULT_FALLBACK_REGION`) dan pengguna tetap dapat memeriksa laporan simulasi.
-4. **Leak-Proof Watcher Cleanup:** Setiap pemanggilan `Location.watchPositionAsync` dikelola dengan cleanup `subscription.remove()` saat unmount maupun saat pergantian mode interval untuk mencegah *memory leak* dan *battery drain*.
-5. **No Credential Exposure:** Tidak ada API key atau kredensial yang di-commit ke source control.
+### 1. Prasyarat
+- **Node.js** versi `20.x` atau lebih baru (terverifikasi pada `v24.x`) beserta **npm**.
+- **Git** untuk manajemen versi.
+- **Expo Go** (terpasang di HP Android/iOS) untuk pengujian pengembangan, atau perangkat Android fisik untuk menginstal APK langsung.
 
----
-
-## 4. Cara Menjalankan & Memverifikasi
-
-### Menjalankan Server Expo:
+### 2. Clone Repository & Pasang Dependensi
 ```bash
+git clone https://github.com/NaufalArkaan/civic-pulse-app.git
+cd civic-pulse-app
+npm install
+```
+
+### 3. Konfigurasi Variabel Lingkungan (`.env`)
+Salin berkas template `.env.example` menjadi `.env` di direktori utama proyek:
+
+```bash
+cp .env.example .env
+```
+
+Kemudian isi nilai proyek Supabase Anda pada `.env`:
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_PUBLIC_KEY
+
+# Opsional: Hanya diperlukan jika ingin mengaktifkan Google Maps native pada Android Standalone APK
+# GOOGLE_MAPS_API_KEY=YOUR_GOOGLE_MAPS_ANDROID_API_KEY
+```
+
+> **⚠️ Peringatan Keamanan:** Gunakan hanya `anon` / `publishable` key pada sisi klien. **Jangan pernah** memasukkan kunci `service_role` atau melakukan `git commit` pada berkas `.env` (sudah diblokir otomatis oleh `.gitignore`).
+
+### 4. Setup Database Supabase (Opsional jika Menggunakan Project Supabase Baru)
+Jalankan seluruh skrip migrasi di folder `supabase/migrations/` secara berurutan melalui **Supabase SQL Editor**:
+1. `20261116000000_create_reports_table.sql` — Skema awal laporan & RLS.
+2. `20261125_001_civic_pulse_schema_and_rls.sql` — Skema lengkap Civic Pulse & kebijakan akses.
+3. `20261128_002_storage_bucket_setup.sql` — Konfigurasi bucket `civic-reports-media`.
+4. `20261129_003_profiles_and_auth_setup.sql` — Tabel `profiles`, trigger auth, dan peran pengguna.
+5. `20261203_004_fix_admin_soft_delete_rls.sql` — Kebijakan RLS moderasi & soft delete Admin.
+6. `20261207_005_admin_hard_delete_rls.sql` — Kebijakan RLS penghapusan permanen Admin & relasi storage.
+
+---
+
+## 🚀 Langkah Menjalankan Proyek
+
+### Menjalankan Development Server (Expo Go)
+```bash
+# Mode standar (laptop dan HP dalam satu jaringan Wi-Fi)
 npx expo start
-```
-- Buka di Expo Go pada perangkat fisik Android atau Emulator Android.
 
-### Menjalankan Typecheck:
+# Mode tunnel (jika HP menggunakan jaringan berbeda / kuota seluler — cocok untuk Android & iOS)
+npx expo start --tunnel
+```
+Scan QR Code yang muncul di terminal menggunakan aplikasi **Expo Go** (Android) atau **Kamera bawaan** (iPhone dengan Expo Go terpasang).
+
+### Pintasan Platform Lain
 ```bash
-npx tsc --noEmit
+npm run android   # Membuka langsung di Android Emulator / perangkat terhubung
+npm run ios       # Membuka di iOS Simulator (khusus macOS)
+npm run web       # Membuka pratinjau versi web di browser
 ```
 
-### Menjalankan Linter:
-```bash
-npx expo lint
-```
-
-### Menjalankan Pengujian Unit Spasial Haversine:
-```bash
-npm test
-# atau
-node --experimental-strip-types scripts/test-haversine.mjs
-```
+### Panduan Menguji Peran Pengguna (*Role-Based Access*)
+1. **Warga Tamu (*Default / Read-Only*):** Dapat memantau peta, zona geofencing, dan feed laporan tanpa login; pembuatan laporan & penambahan berkas dokumen dibatasi.
+2. **Warga Terverifikasi:** Buka tab **Profil** → pilih **Daftar Baru** atau **Masuk** dengan akun Supabase untuk membuka akses pelaporan bencana, unggah foto watermark GPS, dan Document Vault pribadi.
+3. **Admin:** Masuk melalui akun dengan peran `admin` di tab **Profil** untuk mengakses **Panel Komando Admin** (KPI real-time, verifikasi status, ubah urgensi, toggle zona geofencing, dan hapus permanen laporan spam).
 
 ---
 
-## 6. Milestone 2 (Pertemuan 10) — Offline-First Architecture & Secure Storage Integration
+## 🧪 Pengujian Terautomasi & Quality Gate
 
-Milestone 2 mengimplementasikan fondasi pengelolaan data lokal aman (Sub-CPMK 8) dengan integrasi:
-1. `expo-secure-store` untuk kredensial, token, dan NIK dummy (Hardware-Backed Keystore/Keychain).
-2. `expo-file-system` (`documentDirectory`) untuk Document Vault privat berbasis Scoped Storage.
-3. Just-In-Time (JIT) Runtime Permissions untuk kamera, lokasi, dan media picker.
+Seluruh pengujian berjalan secara deterministik tanpa bergantung pada kredensial Supabase live:
 
-### 6.1 Matriks Klasifikasi Data
-
-| Jenis Data | Lokasi Penyimpanan | Mekanisme Keamanan |
+| Perintah | Cakupan Pengujian | Hasil Terverifikasi |
 | :--- | :--- | :--- |
-| **Token, NIK Dummy, Kredensial** | `expo-secure-store` | Dienkripsi via Android Keystore / iOS Keychain. Nilai sensitif tidak pernah dicatat ke log konsol. Payload dibatasi maksimal 2 KB. |
-| **Foto Kerusakan, Dokumen Mitigasi (PDF/TXT)** | `expo-file-system` (`documentDirectory/civic-pulse/vault/`) | Disimpan di sandbox privat aplikasi. Diisolasi oleh kernel OS Android/iOS (Scoped Storage). *Bukan enkripsi otomatis.* |
-| **Metadata Berkas (ID, nama, ukuran, MIME, timestamp)** | Manifest JSON lokal (`metadata.json`) | Disimpan di subdirektori privat. Memiliki verifikasi status *missing* jika berkas fisik dihapus/desinkronisasi. |
-| **State Sementara UI** | React Local State (`useState`, `useRef`) | Disimpan dalam memori volatil selama komponen aktif. Dibersihkan saat unmount. |
+| `npm run test:jest` | 8 suite Jest (Spatial/Geofence, Utilities/Security, 2 Zustand Stores, 4 UI Integration Flows) | **53/53 PASS** |
+| `npm run test:legacy` | 13 suite regresi Node.js (P9–P13: Haversine, Security, Offline Sync, RxJS, Responsive, Audit, RBAC, Hard Delete) | **78/78 PASS** |
+| `npm test` | Menjalankan keseluruhan `test:jest` + `test:legacy` (21 suite) | **131/131 PASS** |
+| `npm run typecheck` | Pemeriksaan tipe statis TypeScript (`tsc --noEmit`) | **0 Error** |
+| `npm run lint` | Pemeriksaan kualitas kode ESLint (`expo lint`) | **0 Error** |
+| `npx expo-doctor` | 20 pemeriksaan kesehatan proyek & kompatibilitas Expo SDK 58 | **20/20 Passed** |
 
-### 6.2 Pengujian Unit Keamanan & Sanitasi Berkas
-
-Jalankan test suite keamanan Pertemuan 10:
 ```bash
-node scripts/test-p10-security.mjs
+# Menjalankan seluruh suite pengujian + validasi kualitas
+npm test
+npm run typecheck
+npx eslint src __tests__ app.config.js
 ```
-Verifikasi mencakup:
-- Pencegahan Path Traversal (`../../etc/passwd` -> `passwd`).
-- Whitelisting format berkas (`.jpg`, `.jpeg`, `.png`, `.webp`, `.pdf`, `.txt`).
-- Inferensi kategori berkas (`photo`, `document`, `other`).
-- Masking NIK (`3573031204010001` -> `357303******0001`) dan Token (`civic_tok_****6a7b`).
-- Payload size guard pada SecureStore (> 2 KB ditolak).
 
 ---
 
-## 7. Milestone 3 (Pertemuan 11) — Real-Time Data Pipeline & Background Task Processing
+## 📦 Build Standalone APK (Expo EAS) & Rilis
 
-Milestone 3 mengimplementasikan alur data reaktif tingkat lanjut menggunakan **RxJS** dan manajemen sinkronisasi offline (Sub-CPMK 9):
+### Unduh APK Android Siap Pasang (Tanpa Expo Go)
+Versi kompilasi terbaru tersedia secara permanen di **GitHub Releases**:
+- **GitHub Release (Permanen):** [Civic Pulse v1.0.0 — Android Preview APK](https://github.com/NaufalArkaan/civic-pulse-app/releases/tag/v1.0.0)
+- **Package ID:** `com.civicpulse.app` (`version 1.0.0`, artefak `.apk` standalone)
 
-### 7.1 Komponen Inti Pertemuan 11
-1. **RxJS Search & Filter Pipeline:** Menggunakan `debounceTime(300ms)`, `distinctUntilChanged(areSearchCriteriaEqual)`, dan `switchMap` untuk membatalkan pencarian lama dan mencegah *race condition*.
-2. **Realtime Provider Architecture:** Mengabstraksikan aliran data event melalui `IRealtimeProvider`. Dilengkapi dengan `MockRealtimeProvider` berlabel jelas `[Simulasi Realtime / Development Provider]` dan `SupabaseRealtimeProvider` yang siap beralih ketika kredensial backend disuplai.
-3. **Local Structured Cache & Outbox (SQLite):** Menggunakan `expo-sqlite` untuk menyimpan snapshot laporan dan antrean operasi offline (`outbox_operations`) dengan kunci idempotensi unik (`idempotencyKey`).
-4. **Network Monitoring & Reconnect Reconciliation:** Menggunakan `@react-native-community/netinfo` untuk mendeteksi status online/offline dan memicu rekonsiliasi outbox secara otomatis saat jaringan pulih.
-5. **PostgreSQL RLS Migrations:** Menyediakan skema database lengkap dan kebijakan keamanan Row Level Security pada `supabase/migrations/20261116000000_create_reports_table.sql`.
+### Cara Membangun APK Sendiri dengan Expo EAS
+Konfigurasi profil build tersedia di `eas.json` (`development` APK, `preview` APK internal, dan `production` AAB).
 
-### 7.2 Pengujian Unit Reaktif RxJS & Ordering
-
-Jalankan pengujian unit Pertemuan 11:
 ```bash
-node scripts/test-p11-reactive.mjs
+# 1. Login ke akun Expo
+npx eas-cli@latest login
+
+# 2. (Opsional jika menggunakan akun Expo baru) Hubungkan proyek EAS
+npx eas-cli@latest init
+
+# 3. Unggah variabel lingkungan .env ke EAS Environment 'preview'
+npx eas-cli@latest env:push preview --path .env --force
+
+# 4. Jalankan Cloud Build Android Preview APK
+npx eas-cli@latest build --platform android --profile preview
 ```
-Pengujian memverifikasi:
-- Debounce dan normalisasi kueri pencarian.
-- `distinctUntilChanged` mengeliminasi kueri identik berulang.
-- `switchMap` membatalkan request lama dan `catchError` menjaga stream tetap hidup.
-- Idempotensi event realtime dan pencegahan *stale update* menimpa data yang lebih baru.
-- Format dan keunikan kunci idempotensi pada antrean outbox.
+
+> **Catatan Build Android SDK 58:** `app.config.js` sudah mengonfigurasi `expo-build-properties` (penanganan R8/ProGuard `RoomDatabase`, `WorkDatabase_Impl`, dan `InputMerger`) serta fallback peta OpenStreetMap otomatis apabila `GOOGLE_MAPS_API_KEY` belum disetel pada EAS Environment.
 
 ---
 
-## 8. Milestone 4 (Pertemuan 12) — Advanced UI Polish, Animations & Responsiveness
+## 🔒 Protokol Keamanan & Privasi
 
-Milestone 4 berfokus pada penyempurnaan menyeluruh pengalaman pengguna (*UI Polish*), interaktivitas mikro berkinerja tinggi, dan adaptasi tata letak responsif terhadap berbagai ukuran layar dan orientasi (Sub-CPMK 10):
+1. **Foreground Location Only:** Aplikasi hanya meminta izin lokasi saat digunakan (*foreground*) dan menghentikan *watcher* GPS segera saat komponen *unmount* untuk mencegah kebocoran memori dan boros baterai.
+2. **Zero Coordinate Persistence:** Lokasi pribadi pengguna hanya diproses di memori (*in-memory*) dan tidak pernah disimpan diam-diam ke storage lokal.
+3. **Strict Row Level Security (RLS) & Zero Secret Leakage:** Seluruh mutasi tabel Supabase divalidasi oleh kebijakan RLS; kunci `service_role` diblokir oleh `auditSupabaseEnvironment` dan berkas `.env` dikecualikan dari Git.
+4. **Sanitasi Berkas & Redaksi Log:** Nama berkas disanitasi dari serangan *path traversal*, ekstensi dibatasi via whitelist, serta token JWT, NIK, dan koordinat presisi tinggi otomatis disamarkan pada log galat.
 
-### 8.1 Komponen & Peningkatan Inti Pertemuan 12
-1. **Responsive Viewport Engine (`useResponsiveLayout` & `breakpoints.ts`):**
-   - Menggunakan `useWindowDimensions()` reaktif (bebas dari dimensi statis yang hanya di-mount sekali).
-   - Klasifikasi breakpoint perangkat: `compact` (<600dp), `medium` (600–767dp), `tablet` (768–1023dp), dan `expanded` (>=1024dp).
-   - Pembatasan lebar maksimum konten (`maxContentWidth: 960`, `maxCardWidth: 640`, `maxModalWidth: 540`) untuk mencegah peregangan berlebih pada tablet atau saat rotasi landscape.
-2. **Reanimated Micro-Interactions (`react-native-reanimated` 4.x):**
-   - `AnimatedPressable`: Komponen tombol sentuh dengan umpan balik pegas mikro (*scale 0.96* dengan `withSpring` dan `ReduceMotion.System`).
-   - `FeedbackToast`: Banner umpan balik visual dan taktil yang halus setelah aksi CRUD (sukses simpan berkas, update status laporan).
-   - `ReportSkeletonList` & `SkeletonLoader`: Animasi shimmer/pulse berbasis native thread tanpa overhead komputasi berlebih.
-   - `SelectedReportCard`: Animasi transisi slide-up berpegas dinamis saat memilih marker pada peta.
-   - Expand/Collapse filter panel pada `ReportFilterBar` untuk menghemat ruang vertikal pada layar kompak atau mode landscape.
-3. **Keyboard Handling & Penghapusan Nested VirtualizedList:**
-   - Mengeliminasi antipattern nested `ScrollView` pembungkus `FlatList` pada `reports.tsx` dengan menyatukan seluruh header feed (Sync Banner, Search Bar, Filter Chips, Error Alert, Feedback Toast) ke dalam `ListHeaderComponent`.
-   - Konfigurasi `KeyboardAvoidingView` adaptif per platform (`behavior="padding"` di iOS dengan vertical offset insets, dan `"height"` di Android).
-   - Menetapkan `keyboardShouldPersistTaps="handled"` agar interaksi pada filter chips dan cards responsif seketika tanpa harus menutup keyboard terlebih dahulu.
-4. **Pemisahan State Presentasional Komprehensif:**
-   - *Cold start initial loading*: Menampilkan `ReportSkeletonList` yang meniru kartu laporan.
-   - *Cached content + refreshing*: Menjaga data yang sedang dibaca pengguna tetap tampil dengan banner cache lokal SQLite dan indikator sinkronisasi inline (tidak menimpa konten dengan skeleton).
-   - *Empty state*: Tampilan ramah warga saat pencarian nihil, dilengkapi tombol cepat `🔄 Reset Semua Filter`.
-   - *Error state*: Banner galat dengan aksi coba lagi `Coba Lagi`.
-5. **Ergonomi & Aksesibilitas (WCAG AA/AAA):**
-   - Seluruh target sentuh tombol interaktif memenuhi minimum $\ge 44\text{ dp}$.
-   - Indikator status ganda non-warna (ikon emoji deskriptif + teks label tegas).
+---
 
-### 8.2 Pengujian Unit Responsif & Ergonomi
+## 👥 Tim Pengembang & Riwayat Milestone
 
-Jalankan pengujian unit Pertemuan 12:
-```bash
-node scripts/test-p12-responsive.mjs
-```
-Pengujian memverifikasi:
-- Deteksi orientasi portrait vs landscape secara akurat.
-- Penentuan tingkat perangkat (*compact*, *medium*, *tablet*, *expanded*).
-- Penskalaan padding responsif dan batasan lebar kartu / modal.
-- Kontrak pemisahan status tampilan (Skeleton vs Cache vs Empty vs Error).
-- Validasi konstanta animasi pegas dan batas opacity skeleton.
+Proyek ini dikembangkan secara kolaboratif dengan riwayat commit aktif dari ketiga anggota kelompok:
 
+| Anggota | GitHub | Peran | Kontribusi Utama |
+| :--- | :--- | :--- | :--- |
+| **Naufal** | `@NaufalArkaan` | Lead System Architect & Security Engineer | Arsitektur sistem & kontrak TypeScript, autentikasi Supabase & isolasi akun, sistem RBAC & Panel Admin, kebijakan SQL RLS, infrastruktur Jest + Zustand stores + unit test utilitas/spasial, perbaikan startup APK SDK 58 & rilis APK Android |
+| **Syahril** | `@syahrialfaturr` | Lead Frontend, Reactive UI & Performance Specialist | Desain & komponen UI Peta, Document Vault, Feed Laporan RxJS, animasi `react-native-reanimated`, layout responsif lintas orientasi, komponen form/auth, serta 4 suite UI Integration Test (RNTL) |
+| **Robi** | `@mrobi27` | Lead Device, Spatial, Network & Reliability Engineer | Integrasi sensor GPS `expo-location`, kalkulasi Haversine, Scoped Storage Document Vault & JIT permissions, SQLite cache + outbox offline sync, audit keandalan jaringan, konfigurasi EAS Build, dan fallback peta OpenStreetMap (`OsmFallbackMap`) |
 
+### Ringkasan Perkembangan Milestone (Pertemuan 9–14)
+| Milestone | Fokus Pengembangan | Status |
+| :--- | :--- | :---: |
+| **Pertemuan 9 (M1)** | Modul LBS, Peta Interaktif, Adaptive GPS Tracking & Kalkulasi Haversine | ✅ Selesai |
+| **Pertemuan 10 (M2)** | Offline-First Storage 3-Lapis (`SecureStore`, Scoped `FileSystem`, JIT Permissions) & Document Vault | ✅ Selesai |
+| **Pertemuan 11 (M3)** | Pipeline Pencarian Reaktif RxJS, SQLite Outbox Sync, NetInfo & Supabase Realtime + RLS | ✅ Selesai |
+| **Pertemuan 12 (M4)** | UI Polish, Animasi Reanimated 4, Responsive Breakpoints & Aksesibilitas WCAG | ✅ Selesai |
+| **Pertemuan 13 (M5)** | Autentikasi Supabase, Watermark GPS, Geofencing Dinamis, RBAC & Dashboard Admin | ✅ Selesai |
+| **Pertemuan 14 (M6)** | Automated Testing (131/131 PASS), Zustand Stores, Security Audit & Standalone Android APK v1.0.0 | ✅ Selesai |
