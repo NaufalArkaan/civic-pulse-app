@@ -10,12 +10,12 @@
 [![React Native](https://img.shields.io/badge/React_Native-0.88-61DAFB?style=flat-square&logo=react&logoColor=black)](https://reactnative.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Supabase](https://img.shields.io/badge/Backend-Supabase-3ECF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com)
-[![Tests](https://img.shields.io/badge/Tests-131%2F131_PASS-16A34A?style=flat-square&logo=jest&logoColor=white)](#-pengujian-terautomasi--quality-gate)
+[![Tests](https://img.shields.io/badge/Tests-131%2F131_PASS-16A34A?style=flat-square&logo=jest&logoColor=white)](#pengujian)
 [![Release APK](https://img.shields.io/badge/Android_APK-v1.0.0-2563EB?style=flat-square&logo=android&logoColor=white)](https://github.com/NaufalArkaan/civic-pulse-app/releases/tag/v1.0.0)
 
 *Pelaporan Cepat, Tanggap Bersama untuk Lingkungan yang Lebih Aman — Universitas Muhammadiyah Malang (Pemrograman Mobile)*
 
-[Unduh APK Android (v1.0.0)](https://github.com/NaufalArkaan/civic-pulse-app/releases/tag/v1.0.0) • [Arsitektur Sistem](#-arsitektur-sistem) • [Panduan Instalasi](#-panduan-instalasi--konfigurasi) • [Menjalankan Proyek](#-langkah-menjalankan-proyek) • [Pengujian](#-pengujian-terautomasi--quality-gate)
+[Unduh APK Android (v1.0.0)](https://github.com/NaufalArkaan/civic-pulse-app/releases/tag/v1.0.0) • [Arsitektur Sistem](#arsitektur-sistem) • [Panduan Instalasi](#panduan-instalasi) • [Menjalankan Proyek](#menjalankan-proyek) • [Pengujian](#pengujian)
 
 </div>
 
@@ -23,19 +23,20 @@
 
 ## 📋 Daftar Isi
 
-1. [Tentang Proyek & Fitur Utama](#-tentang-proyek--fitur-utama)
-2. [Arsitektur Sistem](#-arsitektur-sistem)
-3. [Struktur Direktori](#-struktur-direktori)
-4. [Tech Stack](#-tech-stack)
-5. [Panduan Instalasi & Konfigurasi](#-panduan-instalasi--konfigurasi)
-6. [Langkah Menjalankan Proyek](#-langkah-menjalankan-proyek)
-7. [Pengujian Terautomasi & Quality Gate](#-pengujian-terautomasi--quality-gate)
-8. [Build Standalone APK (Expo EAS) & Rilis](#-build-standalone-apk-expo-eas--rilis)
-9. [Protokol Keamanan & Privasi](#-protokol-keamanan--privasi)
-10. [Tim Pengembang & Riwayat Milestone](#-tim-pengembang--riwayat-milestone)
+1. [Tentang Proyek & Fitur Utama](#tentang-proyek)
+2. [Arsitektur Sistem](#arsitektur-sistem)
+3. [Struktur Direktori](#struktur-direktori)
+4. [Tech Stack](#tech-stack)
+5. [Panduan Instalasi & Konfigurasi](#panduan-instalasi)
+6. [Langkah Menjalankan Proyek](#menjalankan-proyek)
+7. [Pengujian Terautomasi & Quality Gate](#pengujian)
+8. [Build Standalone APK (Expo EAS) & Rilis](#build-apk)
+9. [Protokol Keamanan & Privasi](#keamanan-privasi)
+10. [Tim Pengembang & Riwayat Milestone](#tim-pengembang)
 
 ---
 
+<a id="tentang-proyek"></a>
 ## 🌟 Tentang Proyek & Fitur Utama
 
 **Civic Pulse** adalah aplikasi mobile lintas platform berbasis **React Native + Expo (TypeScript)** yang dirancang untuk mendukung **SDG 11 (*Sustainable Cities and Communities*)**. Aplikasi ini menghubungkan warga dan petugas/admin untuk melaporkan kerusakan infrastruktur dan kejadian bencana secara *real-time*, *offline-first*, dan tervalidasi secara spasial.
@@ -60,6 +61,7 @@
 
 ---
 
+<a id="arsitektur-sistem"></a>
 ## 🏗️ Arsitektur Sistem
 
 Civic Pulse menerapkan arsitektur berlapis (*Separation of Concerns*) yang memisahkan lapisan presentasi, manajemen state reaktif, layanan domain, penyimpanan lokal 3-lapis, serta integrasi cloud Supabase.
@@ -119,6 +121,7 @@ flowchart TB
 
 ---
 
+<a id="struktur-direktori"></a>
 ## 📁 Struktur Direktori
 
 ```text
@@ -155,6 +158,7 @@ civic-pulse-app/
 
 ---
 
+<a id="tech-stack"></a>
 ## 🛠️ Tech Stack
 
 | Kategori | Teknologi & Versi Terverifikasi |
@@ -171,6 +175,7 @@ civic-pulse-app/
 
 ---
 
+<a id="panduan-instalasi"></a>
 ## ⚙️ Panduan Instalasi & Konfigurasi
 
 ### 1. Prasyarat
@@ -214,6 +219,7 @@ Jalankan seluruh skrip migrasi di folder `supabase/migrations/` secara berurutan
 
 ---
 
+<a id="menjalankan-proyek"></a>
 ## 🚀 Langkah Menjalankan Proyek
 
 ### Menjalankan Development Server (Expo Go)
@@ -240,6 +246,7 @@ npm run web       # Membuka pratinjau versi web di browser
 
 ---
 
+<a id="pengujian"></a>
 ## 🧪 Pengujian Terautomasi & Quality Gate
 
 Seluruh pengujian berjalan secara deterministik tanpa bergantung pada kredensial Supabase live:
@@ -262,6 +269,7 @@ npx eslint src __tests__ app.config.js
 
 ---
 
+<a id="build-apk"></a>
 ## 📦 Build Standalone APK (Expo EAS) & Rilis
 
 ### Unduh APK Android Siap Pasang (Tanpa Expo Go)
@@ -290,6 +298,7 @@ npx eas-cli@latest build --platform android --profile preview
 
 ---
 
+<a id="keamanan-privasi"></a>
 ## 🔒 Protokol Keamanan & Privasi
 
 1. **Foreground Location Only:** Aplikasi hanya meminta izin lokasi saat digunakan (*foreground*) dan menghentikan *watcher* GPS segera saat komponen *unmount* untuk mencegah kebocoran memori dan boros baterai.
@@ -299,6 +308,7 @@ npx eas-cli@latest build --platform android --profile preview
 
 ---
 
+<a id="tim-pengembang"></a>
 ## 👥 Tim Pengembang & Riwayat Milestone
 
 Proyek ini dikembangkan secara kolaboratif dengan riwayat commit aktif dari ketiga anggota kelompok:
